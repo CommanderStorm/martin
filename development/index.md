@@ -94,6 +94,12 @@ git push -u origin my-new-feature
 # from your fork using the GitHub web interface
 ```
 
+> [!NOTE]
+>
+> **AI-assisted changes**
+>
+> We follow [MapLibre's AI policy](<https://github.com/maplibre/maplibre/blob/main/AI_POLICY.md>): you stay the author of your commits. Credit AI tools with an `Assisted-by:` trailer, for example `Assisted-by: Claude Opus 5.5 <noreply@anthropic.com>`, never as author, committer or `Co-authored-by:`, and leave out "🤖 Generated with ..." lines. CI rejects such commits. Run `just check-commit-authors` to check your branch, or `prek install` to check each commit message as you write it.
+
 > [!TIP]
 >
 > When developing MBTiles SQL code, you may need to use `just prepare-sqlite` whenever SQL queries are modified.
@@ -113,7 +119,7 @@ just test   # verify setup
 
 ## Working with Just
 
-The project uses a workspaced justfile setup: the root `justfile` imports sub-modules for the web UI (`martin/martin-ui/`) and the demo (`demo/`).
+The project uses a workspaced justfile setup: the root `justfile` imports sub-modules for the web UI (`martin-ui/`) and the demo (`demo/`).
 
 ```bash
 just help        # common commands
@@ -126,7 +132,7 @@ just validate-tools  # check setup
 Sub-project recipes are namespaced with `::` and can be run from the repository root:
 
 ```bash
-# Web UI (martin/martin-ui/)
+# Web UI (martin-ui/)
 just ui::test        # run frontend tests
 just ui::biome       # run BiomeJS formatter and linter
 just ui::type-check  # TypeScript type checking

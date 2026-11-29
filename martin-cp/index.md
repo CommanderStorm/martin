@@ -1,18 +1,28 @@
 # Generating Tiles in Bulk
 
-We offer the `martin cp` subcommand for generating tiles in bulk, from any source(s) supported by Martin, and save retrieved tiles into a new or an existing MBTiles file.
+Martin offers the `martin cp` subcommand for generating tiles in bulk, from any source(s) supported by Martin, and save retrieved tiles into a new or an existing MBTiles file.
 
-`martin cp` can be used to generate tiles for a large area or multiple areas (bounding boxes). If multiple areas overlap, it will ensure each tile is generated only once `martin cp` supports the same configuration file and CLI arguments as the Martin server, so it can support all sources and even combining sources. The released `martin` binary does not include [DuckDB / GeoParquet sources](<https://maplibre.org/martin/sources-duckdb/index.md>). To use them, build `martin` with the feature and list the source in the configuration file:
+`martin cp` can be used to generate tiles for a large area or multiple areas (bounding boxes). If multiple areas overlap, it will ensure each tile is generated only once `martin cp` supports the same configuration file and CLI arguments as the Martin server, so it can support all sources and even combining sources.
+
+> [!TIP]
+>
+> **Generating tiles from features**
+>
+> By default, `martin cp` asks the source for each tile, so the source must contain or generate the tiles. `martin cp` can also [generate tiles from features](<https://maplibre.org/martin/martin-generate/index.md>): it reads each source's features once and builds the whole tileset inside Martin, using a method adapted from [Planetiler](<https://github.com/onthegomap/planetiler>).
+
+The released `martin` binary does not include [DuckDB / GeoParquet sources](<https://maplibre.org/martin/sources-duckdb/index.md>). To use them, build `martin` with the feature and list the source in the configuration file:
 
 ```bash
 cargo build --package martin --bin martin --features=unstable-duckdb
 ```
 
-After copying, `martin cp` will update the `agg_tiles_hash` metadata value unless `--skip-agg-tiles-hash` is specified. This allows the MBTiles file to be [validated](<https://maplibre.org/martin/mbtiles-validation/#aggregate-content-validation>) using `mbtiles validate` command.
+After copying, `martin cp` will update the `agg_tiles_hash` metadata value unless `--skip-agg-tiles-hash` is specified. This allows the MBTiles file to be [validated](<https://maplibre.org/martin/mbtiles-validation/index.md#aggregate-content-validation>) using `mbtiles validate` command.
+
+`--set-meta KEY=VALUE` and `--delete-meta KEY` edit the metadata after the copy, so they can override the computed values. A key that is both set and deleted is an error, and nothing is copied.
 
 ## Usage
 
-This copies tiles from a PostGIS table `my_table` into an MBTiles file `tileset.mbtiles` using [normalized](<https://maplibre.org/martin/mbtiles-schema/#normalized>) schema, with zoom levels from 0 to 10, and xyz-compliant tile bounds of the whole world.
+This copies tiles from a PostGIS table `my_table` into an MBTiles file `tileset.mbtiles` using [normalized](<https://maplibre.org/martin/mbtiles-schema/index.md#normalized>) schema, with zoom levels from 0 to 10, and xyz-compliant tile bounds of the whole world.
 
 ```bash
 martin cp  --output-file tileset.mbtiles                         \
@@ -57,8 +67,8 @@ You should also consider
 `--mode` chooses how `martin cp` produces the tiles:
 
 - `tile` requests every tile from the source, as the tile server does.
-- `bulk` reads each table once and renders every zoom itself, which is much faster for whole tilesets. It is unstable and only built with the `unstable-generate` feature. See [Generating Tilesets](<https://maplibre.org/martin/martin-generate/index.md>).
-- `auto` is the default. It picks `tile` for now, and will pick `bulk` whenever bulk mode can handle the run.
+- `bulk` reads each table once and renders every zoom itself, which is much faster for whole tilesets. See [Generating Tilesets](<https://maplibre.org/martin/martin-generate/index.md>).
+- `auto` is the default. It picks `tile` for now, and will pick `bulk` for every run it can handle.
 
 Each mode refuses the options only the other one reads.
 
@@ -156,6 +166,9 @@ Options:
 
       --set-meta <KEY=VALUE>
           Set additional metadata values. Must be set as "key=value" pairs. Can be specified multiple times
+
+      --delete-meta <KEY>
+          Delete metadata values after the copy, including computed ones. Can be specified multiple times
 
   -c, --config <CONFIG>
           Path to config file. If set, no tile source-related parameters are allowed

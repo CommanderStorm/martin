@@ -6,6 +6,304 @@ The format is based on [Keep a Changelog](<https://keepachangelog.com/en/1.0.0/>
 
 ## \[Unreleased\]
 
+## [2.0.0-beta.9](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.8...martin-v2.0.0-beta.9>) - 2026-11-29
+
+> \[!NOTE\] This is the ninth beta of Martin 2.0. It fixes one security vulnerability and has two breaking changes relative to [2.0.0-beta.8](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.8>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Security
+
+One vulnerability reported through our security advisories is fixed in this release:
+
+- **Empty tiles could make the tile cache use unbounded memory** ([GHSA-fqq6-m93g-6cm3](<https://github.com/maplibre/martin/security/advisories/GHSA-fqq6-m93g-6cm3>), high severity). The tile cache counted each tile by its size in bytes, so an empty tile counted as 0 B and never filled the cache. Requests for many different empty tiles grew memory until the server ran out of it. This needs no authentication, and normal traffic on a source with large empty areas triggers it too. You are affected if the tile cache is on, which is the default, and neither `cache.idle_timeout` nor `cache.tile_idle_timeout` is set. Martin now also counts each entry's key and bookkeeping, 453 B for an empty tile, so the cache stays within `cache.tile_size_mb`. At the same size, a cache of small tiles holds fewer of them than before. If you cannot upgrade yet, set `cache.tile_idle_timeout: 5m` so that empty tiles leave the cache after 5 minutes without a request. Done in [\#4075](<https://github.com/maplibre/martin/pull/4075>).
+
+### Breaking changes
+
+- Rendering uses [mln-rs](<https://github.com/louwers/mln-rs>), a Rust rewrite of MapLibre Native, instead of `maplibre-native-ffi` ([\#3951](<https://github.com/maplibre/martin/pull/3951>), [\#4094](<https://github.com/maplibre/martin/pull/4094>), [\#4128](<https://github.com/maplibre/martin/pull/4128>)). A static image of a style with `"projection": {"type": "globe"}` is now drawn as a globe, as in MapLibre GL JS. Raster tiles and OGC API - Maps images stay in Web Mercator. To keep flat static images, set the style's `projection` to `{"type": "mercator"}`. With 8 workers on llvmpipe, rendering went from 165 to 226 tiles/s. `MARTIN_MLN_BACKEND` selects the graphics backend. See [Static images follow the style's projection](<https://maplibre.org/martin/migration-guide/#static-images-follow-the-styles-projection>) and [Graphics backend](<https://maplibre.org/martin/sources-styles/rendering/#graphics-backend>).
+- Docker images are built from Wolfi packages on an empty `scratch` base. They have no shell or package manager, and run as uid `65532` instead of root ([\#4090](<https://github.com/maplibre/martin/pull/4090>), [\#4089](<https://github.com/maplibre/martin/pull/4089>)). Health checks that run a shell command, Dockerfiles that `RUN` commands on top of the image, and writes into bind mounts owned by root no longer work. The image's `HEALTHCHECK` runs `martin health` instead. Trivy reports 0 OS-package CVEs in each image, where the 1.16.1 image had 287. Images are also tagged `:2` and `:2.0`, and `:2-full` and so on. Prereleases do not move these tags. See [Docker images have no shell and run as a non-root user](<https://maplibre.org/martin/migration-guide/#docker-images-have-no-shell-and-run-as-a-non-root-user>).
+
+### Added
+
+- `martin health` checks a running Martin, also from inside an image without a shell. It requests `/health` and exits 0 on a 2xx status and 1 otherwise. Set the URL with `--url` or `MARTIN_HEALTH_URL`. The default is `http://127.0.0.1:3000/health` ([\#4087](<https://github.com/maplibre/martin/pull/4087>)). See [Health Check](<https://maplibre.org/martin/run-with-docker/#health-check>).
+- The `rendering` feature builds on macOS and Windows. macOS draws through Metal. Windows draws through the first of Vulkan, Direct3D 12 and OpenGL ES that has a working driver. Releases include `-full` archives for macOS arm64 and Windows x64 ([\#4096](<https://github.com/maplibre/martin/pull/4096>), [\#4097](<https://github.com/maplibre/martin/pull/4097>), [\#4128](<https://github.com/maplibre/martin/pull/4128>)). See [Installation](<https://maplibre.org/martin/installation/>).
+
+### Fixed
+
+- When `/catalog` fails, the web UI shows the error after about 1.5 s, and Try Again reloads the catalog. Before, the retry delay grew as 500^n ms, so the fourth retry waited 35 h ([\#4118](<https://github.com/maplibre/martin/pull/4118>)).
+- Web UI thumbnails request only tiles inside the source's zoom range, starting at its `minzoom` at its center. Before, every thumbnail first requested tile `0/0/0`, even from sources whose `minzoom` is higher ([\#4115](<https://github.com/maplibre/martin/pull/4115>)).
+
+### Performance
+
+- `martin cp --mode bulk --bbox` skips each zoom at which a feature cannot reach a tile inside the box, before simplifying the feature. This helps with large features such as the world ocean polygon, most of which lies outside an extract. On Berlin, Shortbread went from 356 to 107 CPU s (-70%) and OpenMapTiles from 823 to 576 CPU s (-30%), with byte-identical tiles ([\#4085](<https://github.com/maplibre/martin/pull/4085>)).
+- Layer expressions compile each `matches()` pattern once per thread and evaluate `x in [literals]` without the CEL interpreter. OSM sources look up tag columns in a hash map. On Berlin, measured one at a time, these cut OpenMapTiles CPU time by 20%, 11% and 2.4%. The `in` change also cut Shortbread by 12% ([\#4082](<https://github.com/maplibre/martin/pull/4082>), [\#4083](<https://github.com/maplibre/martin/pull/4083>), [\#4084](<https://github.com/maplibre/martin/pull/4084>)).
+- Cache keys hold 4-byte interned source ids and an 8-byte packed tile coordinate. An empty-tile entry takes 417 B instead of 465 B, and a single-source hit takes about 700 ns instead of 760 ns. A request through a source alias and a request that lists the same sources share one cache entry ([\#4076](<https://github.com/maplibre/martin/pull/4076>), [\#4077](<https://github.com/maplibre/martin/pull/4077>), [\#4078](<https://github.com/maplibre/martin/pull/4078>), [\#4079](<https://github.com/maplibre/martin/pull/4079>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a nightly build or a build with `--features unstable-mlt-v2`, and its configuration may still change.
+
+- The nightly binaries and Docker images include `unstable-mlt-v2`, so you can try `martin cp --format mlt2` without building Martin. With `mlt-core` 0.24, nested `jsonb` values take the narrowest integer type per tile, such as `U32` instead of `I64` ([\#4073](<https://github.com/maplibre/martin/pull/4073>)).
+
+### Other
+
+- *(deps)* web UI dependencies with `@maplibre/maplibre-gl-style-spec` 27, `wkt` 0.15, `jsonschema` 0.63, the Docker base images and GitHub Actions ([\#4101](<https://github.com/maplibre/martin/pull/4101>), [\#4102](<https://github.com/maplibre/martin/pull/4102>), [\#4103](<https://github.com/maplibre/martin/pull/4103>), [\#4104](<https://github.com/maplibre/martin/pull/4104>), [\#4105](<https://github.com/maplibre/martin/pull/4105>), [\#4106](<https://github.com/maplibre/martin/pull/4106>), [\#4107](<https://github.com/maplibre/martin/pull/4107>), [\#4108](<https://github.com/maplibre/martin/pull/4108>), [\#4109](<https://github.com/maplibre/martin/pull/4109>), [\#4110](<https://github.com/maplibre/martin/pull/4110>), [\#4124](<https://github.com/maplibre/martin/pull/4124>), [\#4125](<https://github.com/maplibre/martin/pull/4125>), [\#4126](<https://github.com/maplibre/martin/pull/4126>), [\#4127](<https://github.com/maplibre/martin/pull/4127>))
+- *(tests)* web UI end-to-end tests in Chromium for every catalog page and the style editor, property tests instead of DOM snapshots, and image comparisons that count differing pixels per 16x16 square ([\#4111](<https://github.com/maplibre/martin/pull/4111>), [\#4113](<https://github.com/maplibre/martin/pull/4113>), [\#4114](<https://github.com/maplibre/martin/pull/4114>), [\#4116](<https://github.com/maplibre/martin/pull/4116>), [\#4117](<https://github.com/maplibre/martin/pull/4117>), [\#4120](<https://github.com/maplibre/martin/pull/4120>), [\#4121](<https://github.com/maplibre/martin/pull/4121>))
+- *(ci)* errors instead of panicking calls, formatted justfiles, image health checks tested before push, the release PR updated nightly and CodeQL Rust run only on release ([\#4071](<https://github.com/maplibre/martin/pull/4071>), [\#4088](<https://github.com/maplibre/martin/pull/4088>), [\#4092](<https://github.com/maplibre/martin/pull/4092>), [\#4093](<https://github.com/maplibre/martin/pull/4093>), [\#4099](<https://github.com/maplibre/martin/pull/4099>), [\#4100](<https://github.com/maplibre/martin/pull/4100>), [\#4112](<https://github.com/maplibre/martin/pull/4112>), [\#4122](<https://github.com/maplibre/martin/pull/4122>), [\#4123](<https://github.com/maplibre/martin/pull/4123>), [\#4129](<https://github.com/maplibre/martin/pull/4129>), [\#4131](<https://github.com/maplibre/martin/pull/4131>), [\#4132](<https://github.com/maplibre/martin/pull/4132>))
+
+## [2.0.0-beta.8](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.7...martin-v2.0.0-beta.8>) - 2026-11-25
+
+> \[!NOTE\] This is the eighth beta of Martin 2.0. It has one breaking change relative to [2.0.0-beta.7](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.7>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Breaking changes
+
+- A build from a git checkout embeds a placeholder page instead of the web UI until `just ui::build` has run. The UI now comes prebuilt from the new `martin-ui` crate, so `cargo install martin` no longer needs Node.js, and without source maps the embedded UI shrinks from 8.5 MB to 2.6 MB. Release binaries and Docker images are unchanged ([\#3939](<https://github.com/maplibre/martin/pull/3939>)).
+
+### Added
+
+- `martin cp --mode bulk` reads OpenStreetMap `.osm.pbf` extracts from a new `osm:` section, with the same `layers` as table sources ([\#3954](<https://github.com/maplibre/martin/pull/3954>), [\#3967](<https://github.com/maplibre/martin/pull/3967>), [\#3977](<https://github.com/maplibre/martin/pull/3977>), [\#3978](<https://github.com/maplibre/martin/pull/3978>)). See [OpenStreetMap PBF Sources](<https://maplibre.org/martin/sources-osm/>). A closed way is a polygon unless `area=no`, and also a line unless `area=yes`, as in Planetiler. `relations:` names sets of relations whose tags, `id` and `role` the members read as `relations.<set>`, and every feature has an integer `osm_id`. On a Germany extract (4.9 GB, 24 threads), a run took 3 min 15 s and 9.5 GB of memory for 241,142 tiles. The tile server does not serve `osm` sources.
+- A new `shapefile:` section reads ESRI shapefiles (`.shp`, or a `.zip` holding one, in EPSG:4326 or EPSG:3857). They render in one run together with `osm` sources, but not with database sources ([\#3971](<https://github.com/maplibre/martin/pull/3971>), [\#3972](<https://github.com/maplibre/martin/pull/3972>)). See [Shapefile Sources](<https://maplibre.org/martin/sources-shapefile/>).
+- Two basemap recipes build from an extract and the ocean polygons ([\#3956](<https://github.com/maplibre/martin/pull/3956>), [\#3966](<https://github.com/maplibre/martin/pull/3966>), [\#3967](<https://github.com/maplibre/martin/pull/3967>), [\#3968](<https://github.com/maplibre/martin/pull/3968>), [\#3969](<https://github.com/maplibre/martin/pull/3969>), [\#3970](<https://github.com/maplibre/martin/pull/3970>), [\#3971](<https://github.com/maplibre/martin/pull/3971>), [\#3972](<https://github.com/maplibre/martin/pull/3972>), [\#3978](<https://github.com/maplibre/martin/pull/3978>)): [Shortbread](<https://maplibre.org/martin/recipe-osm-basemap/>) (`shortbread.yaml`) matches all 67 examples of Planetiler's `shortbread.spec.yml` and builds Germany in 2m 54s with 19.1 GB of memory. [OpenMapTiles](<https://maplibre.org/martin/recipe-osm-openmaptiles/>) has all 16 layers, matches 231 of Planetiler's 341 layer-test examples, and builds Berlin in 1m 8s against Planetiler's 1m 19s.
+- `martin test` tests `osm` and `shapefile` sources of a configuration without a `postgres` section. Each case is one object of the file, with its feature id as `id` and its WKT as `geometry` ([\#3955](<https://github.com/maplibre/martin/pull/3955>), [\#3972](<https://github.com/maplibre/martin/pull/3972>)). See [OpenStreetMap sources](<https://maplibre.org/martin/martin-test/#openstreetmap-sources>).
+- Several `layers` can write into one output layer by naming it in `layer`. Before, a duplicate name was refused. They must agree on `extent`, `sort_by` and per-tile operations ([\#3973](<https://github.com/maplibre/martin/pull/3973>)). See [Combining layers](<https://maplibre.org/martin/sources-pg-layers/#combining-layers>).
+- `geometry` can be a list, such as `[point, polygon_point_on_surface]`, and each feature is drawn by the first entry that takes its type. `polygon_point_on_surface` and `polygon_centroid_if_convex` are no longer refused ([\#3968](<https://github.com/maplibre/martin/pull/3968>), [\#3969](<https://github.com/maplibre/martin/pull/3969>), [\#3970](<https://github.com/maplibre/martin/pull/3970>)). See [Geometry](<https://maplibre.org/martin/sources-pg-layers/#geometry>).
+- Layer expressions take `area(unit)` on a spherical Earth with Planetiler's units, `matches`, `regex.replace`, `min`, `max`, `list.min()`, `list.max()`, and Planetiler's `isLatin` and `removeLatin`. A `where` that calls them is checked in Martin, not in PostgreSQL, and `area` is not available in `where` ([\#3956](<https://github.com/maplibre/martin/pull/3956>), [\#3966](<https://github.com/maplibre/martin/pull/3966>), [\#3974](<https://github.com/maplibre/martin/pull/3974>), [\#3977](<https://github.com/maplibre/martin/pull/3977>)). See [Expressions](<https://maplibre.org/martin/sources-pg-layers/#expressions>).
+- Grid `thinning` can write each kept point's place in its square to a `rank` attribute, as OpenMapTiles' `place` layer does, and then needs no `limit`. An attribute with `hidden: true` can be read by per-tile operations but is left out of the tile and `vector_layers` ([\#3975](<https://github.com/maplibre/martin/pull/3975>), [\#3976](<https://github.com/maplibre/martin/pull/3976>)). See [`thinning`](<https://maplibre.org/martin/sources-pg-layers/#thinning>) and [hidden attributes](<https://maplibre.org/martin/sources-pg-layers/#hidden-attributes>).
+- `convert_to_mlt` takes `profile` (`web` by default, `native`, `min-size`, `diffable`, `fast-encoding`) and `network` (`offline` by default, `3g`, `4g`, `5g`), which pick the encoder defaults the other keys override, and `tessellate: auto` keeps only the triangles that pay off on that network. The defaults encode as before ([\#3985](<https://github.com/maplibre/martin/pull/3985>)). See [Tuning the Encoder](<https://maplibre.org/martin/postprocessing/mlt/#tuning-the-encoder>).
+- The web UI edits styles in a built-in editor instead of an embedded Maputnik, with a layer list, the live map, and Layer, Palette and Checks tabs. Attribute names and example values come from the tile source, the Palette tab recolors every layer using a color, and Checks reports low-contrast labels and spec errors. Edits stay in the browser until you download the style JSON. Catalogs show their count as the heading and tile formats by name, such as MVT ([\#3938](<https://github.com/maplibre/martin/pull/3938>), [\#4044](<https://github.com/maplibre/martin/pull/4044>)). See [Style Sources](<https://maplibre.org/martin/sources-styles/>).
+- A contour tile beyond the elevation source's depth is traced from the nearest ancestor tile, upsampled bilinearly, with the requested zoom's interval. Before, it answered `204`. With Mapterhorn at `maxzoom: 17`, Kilimanjaro now answers `200` at z13 instead of `204` ([\#3981](<https://github.com/maplibre/martin/issues/3981>), [\#3989](<https://github.com/maplibre/martin/pull/3989>)). See [Variable-depth sources](<https://maplibre.org/martin/postprocessing/contour/#variable-depth-sources>).
+- Rendering uses MapLibre Native through the prebuilt `maplibre-native-ffi` library. Building with `rendering` needs no system packages, and the `-full` image needs 3 runtime packages instead of 8. A renderer that does not answer within a minute is dropped, and MapLibre logs under the `maplibre_native` target ([\#3849](<https://github.com/maplibre/martin/pull/3849>), [\#3963](<https://github.com/maplibre/martin/pull/3963>)). See [Logs](<https://maplibre.org/martin/sources-styles/rendering/#logs>).
+- `mbtiles diff --patch-type zstd-raw` and `zstd-gz` store each changed tile as zstd compressed against the old tile. On Germany Shortbread pairs the patches are as small as `bin-diff-*` ones and take 175 to 570 times less CPU to create. `mbtiles copy --apply-patch` reads them ([\#4067](<https://github.com/maplibre/martin/pull/4067>)). See [Binary diff support](<https://maplibre.org/martin/mbtiles-diff/#binary-diff-support>).
+
+### Fixed
+
+- `martin cp --mode bulk` follows the same configuration as tile mode ([\#3940](<https://github.com/maplibre/martin/pull/3940>), [\#3941](<https://github.com/maplibre/martin/pull/3941>), [\#3942](<https://github.com/maplibre/martin/pull/3942>), [\#3943](<https://github.com/maplibre/martin/pull/3943>), [\#3944](<https://github.com/maplibre/martin/pull/3944>), [\#3987](<https://github.com/maplibre/martin/pull/3987>)). See [Generating Tilesets](<https://maplibre.org/martin/martin-generate/>). It refuses a connection `tile_grid` other than Web Mercator, and `convert_to_mlt: disabled` without `--format mvt`. Tables without `layers` follow `order_by`. Without `--bbox`, it renders only the tiles touching the sources' `bounds` and writes their union as `bounds`, where it rendered the whole world. The table comment's TileJSON metadata and `compression` are kept. Web Mercator tables scan at zoom 0 without PostGIS 3.5 failing on the poles. Before, it ignored each of these.
+- `martin cp --mode bulk` gives each property key one MLT column type in every tile of a layer, so `3` in one tile and `"n/a"` in another are both strings, with one warning. Integers rounded into a float column are warned about, and an encode error names its layer and tile ([\#3982](<https://github.com/maplibre/martin/pull/3982>), [\#3983](<https://github.com/maplibre/martin/pull/3983>)).
+- GeoJSON sources keep polygons that clipping and snapping turned inside out. Before, such a polygon was dropped or served as a sliver: at z0 to 4, up to 55 French communes per tile were missing ([\#4010](<https://github.com/maplibre/martin/issues/4010>), [\#4011](<https://github.com/maplibre/martin/pull/4011>)).
+- `where: '!(f > 1.0)'` keeps rows where `f` is NaN, in Martin and in the SQL pushed to PostgreSQL alike (`cel` 0.16) ([\#3994](<https://github.com/maplibre/martin/pull/3994>)).
+- `martin test` compares float attributes up to a relative difference of 1e-9, so a spec recorded on Linux passes on macOS ([\#4036](<https://github.com/maplibre/martin/pull/4036>)). `martin test generate` finds its own cases again, and paths are named `` `where` is false `` without repeating the expression, so rerun `generate` on older spec files ([\#3956](<https://github.com/maplibre/martin/pull/3956>)).
+- `mbtiles diff` and `mbtiles copy --apply-patch` are linear on normalized and flat-with-hash files. Before, joining their `tiles` view was quadratic: a one-day Germany diff of a normalized file extrapolated to 58 h and now takes 4 s ([\#4066](<https://github.com/maplibre/martin/pull/4066>)).
+- `actix-http` 3.22.0 fixes RUSTSEC-2026-0552, RUSTSEC-2026-0553 and RUSTSEC-2026-0554, and `url` 2.5.9 fixes RUSTSEC-2026-0592, which a STAC API could trigger through `cog.stac` sources ([\#3990](<https://github.com/maplibre/martin/pull/3990>), [\#4052](<https://github.com/maplibre/martin/pull/4052>)).
+
+### Performance
+
+- A free render worker prefers requests for a renderer it already holds, and waits at most the measured switch cost for one. For static images with 2 styles at `@1x`/`@2x` on 8 workers, throughput went from 39.4 to 82.8 req/s. Static workers keep 2 renderers each instead of 1, set by the new `static_renderers_per_worker` ([\#4006](<https://github.com/maplibre/martin/pull/4006>)). See [Request scheduling](<https://maplibre.org/martin/sources-styles/rendering/#request-scheduling>).
+- Table sources cast the tile envelope once per tile instead of once per feature, serving 4-5% more z14 road and POI tiles per second on PostGIS 3.7.0. With 1,004 tables, table discovery takes 21% less time ([\#3935](<https://github.com/maplibre/martin/pull/3935>), [\#3958](<https://github.com/maplibre/martin/pull/3958>)).
+- Without `network`, `martin cp --mode bulk` encodes compressed MLT tiles for `4g` instead of `offline`, as FSST and FastPFOR cost bytes under gzip. Germany z2-14 as gzip MBTiles went from 3361 to 3108 MB (-7.5%) ([\#3988](<https://github.com/maplibre/martin/pull/3988>)).
+- `agg_tiles_hash` is computed by reading tiles in key order instead of sorting every blob in SQLite: `mbtiles validate` on Germany went from 22 to 7 s, which also speeds up `diff` and `apply-patch`. An empty file hashed with `fnv1a-decimal` now gets the right hash ([\#4068](<https://github.com/maplibre/martin/pull/4068>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a build with `--features unstable-mlt-v2` or `--features unstable-duckdb`, and its configuration may still change.
+
+- `martin cp --mode bulk --format mlt2` writes the MLT v2 wire format, reads the v2-only `convert_to_mlt` keys `allow_delta2` and `allow_rans_vertices`, and keeps a `jsonb` column whole as one nested column ([\#3986](<https://github.com/maplibre/martin/pull/3986>), [\#4026](<https://github.com/maplibre/martin/pull/4026>), [\#4027](<https://github.com/maplibre/martin/pull/4027>), [\#4029](<https://github.com/maplibre/martin/pull/4029>), [\#4030](<https://github.com/maplibre/martin/pull/4030>)). In every build, MLT v2 tiles are detected as MLT instead of MVT.
+- Remote GeoParquet reads stay in DuckDB 2.0's file cache. On the file from [\#4007](<https://github.com/maplibre/martin/issues/4007>), a warm tile went from 15 GETs and 94 MiB to none, and p50 from 1.25 to 0.24 s. DuckDB 1.5 is no longer supported ([\#4057](<https://github.com/maplibre/martin/pull/4057>)).
+
+### Other
+
+- *(docs)* "Martin" for what the software does, "you" for what the reader does, and a `render-tileserver` example in martin-core ([\#3979](<https://github.com/maplibre/martin/pull/3979>), [\#4043](<https://github.com/maplibre/martin/pull/4043>))
+- *(deps)* web UI dependencies with `maplibre-gl` 6.18, the Docker base images, `mlt-core` 0.23, `notify` 9, `zip` 9.6, `actix-web` 4.20 and `pmtiles` 0.28.1, with `cql2` vendored as `martin-vendored-cql2` ([\#3932](<https://github.com/maplibre/martin/pull/3932>), [\#3933](<https://github.com/maplibre/martin/pull/3933>), [\#3952](<https://github.com/maplibre/martin/pull/3952>), [\#3960](<https://github.com/maplibre/martin/pull/3960>), [\#3961](<https://github.com/maplibre/martin/pull/3961>), [\#3992](<https://github.com/maplibre/martin/pull/3992>), [\#3993](<https://github.com/maplibre/martin/pull/3993>), [\#3999](<https://github.com/maplibre/martin/pull/3999>), [\#4008](<https://github.com/maplibre/martin/pull/4008>), [\#4045](<https://github.com/maplibre/martin/pull/4045>), [\#4048](<https://github.com/maplibre/martin/pull/4048>), [\#4051](<https://github.com/maplibre/martin/pull/4051>), [\#4056](<https://github.com/maplibre/martin/pull/4056>), [\#4060](<https://github.com/maplibre/martin/pull/4060>), [\#4061](<https://github.com/maplibre/martin/pull/4061>))
+- *(ci)* faster CI, with every crate moved under `crates/` ([\#3937](<https://github.com/maplibre/martin/pull/3937>), [\#4009](<https://github.com/maplibre/martin/pull/4009>), [\#4032](<https://github.com/maplibre/martin/pull/4032>), [\#4037](<https://github.com/maplibre/martin/pull/4037>), [\#4038](<https://github.com/maplibre/martin/pull/4038>), [\#4039](<https://github.com/maplibre/martin/pull/4039>), [\#4040](<https://github.com/maplibre/martin/pull/4040>), [\#4042](<https://github.com/maplibre/martin/pull/4042>), [\#4054](<https://github.com/maplibre/martin/pull/4054>), [\#4058](<https://github.com/maplibre/martin/pull/4058>), [\#4059](<https://github.com/maplibre/martin/pull/4059>), [\#4070](<https://github.com/maplibre/martin/pull/4070>))
+
+## [2.0.0-beta.7](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.6...martin-v2.0.0-beta.7>) - 2026-11-11
+
+> \[!NOTE\] This is the seventh beta of Martin 2.0. It has three breaking changes relative to [2.0.0-beta.6](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.6>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Breaking changes
+
+- The Martin release archives and the Debian package contain only `martin`. `mbtiles` is attached to the `mbtiles-v*` releases instead, as `mbtiles-<target>` archives with their own SBOM, and the Docker image still includes both ([\#3917](<https://github.com/maplibre/martin/pull/3917>)). See [`mbtiles` is released separately](<https://maplibre.org/martin/migration-guide/#mbtiles-is-released-separately>).
+- The `maplibre/martin` Homebrew tap is no longer updated. `brew install martin` installs the [homebrew-core formula](<https://formulae.brew.sh/formula/martin>), which follows stable releases only ([\#3918](<https://github.com/maplibre/martin/pull/3918>)). Switch with `brew uninstall martin && brew untap maplibre/martin && brew install martin`. See [installation](<https://maplibre.org/martin/installation/>).
+- The derived `geometry` values of table `layers` have Planetiler's names: `centroid_if_convex` is now `polygon_centroid_if_convex`, `label_point` is gone, and `polygon_centroid`, `line_centroid`, `polygon_point_on_surface` and `point_on_line` are new ([\#3913](<https://github.com/maplibre/martin/pull/3913>)).
+
+### Added
+
+- Table [`layers`](<https://maplibre.org/martin/sources-pg-layers/#per-tile-operations>) take per-tile operations, which act on a layer's whole feature list in one tile, after `sort_by`: `merge_lines` joins lines whose ends meet, `merge_polygons` unions a group's polygons, `thinning` drops features crowded out by earlier ones (`method: grid`, `distance` or `tile`), `merge_multi` combines a group into one multi-feature, and `limit` keeps the first `count` features ([\#3902](<https://github.com/maplibre/martin/pull/3902>), [\#3903](<https://github.com/maplibre/martin/pull/3903>), [\#3904](<https://github.com/maplibre/martin/pull/3904>), [\#3905](<https://github.com/maplibre/martin/pull/3905>), [\#3906](<https://github.com/maplibre/martin/pull/3906>), [\#3907](<https://github.com/maplibre/martin/pull/3907>)). Each one can take different settings per zoom range, and a bulk run logs what each did. They work in bulk mode and when `layers` are served. The configuration of `layers` may still change.
+
+```yaml
+layers:
+  pois:
+    sort_by: [rank]
+    thinning: { method: grid, size: 64, limit: 1 }
+    limit:
+      - { maxzoom: 10, count: 50 }
+      - { minzoom: 11, count: 200 }
+```
+
+- `geometry: polygon_centroid`, `line_centroid` and `centroid` draw a feature as its centroid point. Before, they were refused ([\#3920](<https://github.com/maplibre/martin/pull/3920>)).
+- `martin cp --mode bulk` shows each stage, a progress bar with an ETA and how busy the merge, encode and write threads are, updated every 250 ms. Without a terminal, it still logs every 10 s ([\#3911](<https://github.com/maplibre/martin/pull/3911>), [\#3931](<https://github.com/maplibre/martin/pull/3931>)). See [Generating Tilesets](<https://maplibre.org/martin/martin-generate/>).
+- The web UI is redesigned, with fixes for mobile layouts, dark mode and contrast. Tile thumbnails load only once their card is near the viewport, at most 4 at a time ([\#3921](<https://github.com/maplibre/martin/pull/3921>), [\#3922](<https://github.com/maplibre/martin/pull/3922>)).
+- When `$XDG_CACHE_HOME` and `~/.cache` are not writable, as in a read-only container, rendering keeps Mesa's shader cache in a temporary directory until Martin exits. With renderers being replaced, a request went from 622 to 108 ms ([\#3898](<https://github.com/maplibre/martin/pull/3898>)). See [Shader cache](<https://maplibre.org/martin/sources-styles/rendering/#shader-cache>).
+
+### Fixed
+
+- `mbtiles diff` computes a missing `agg_tiles_hash` instead of refusing, so every diff records the hash before and after. `mbtiles apply-patch` and `mbtiles copy --apply-patch` check the base file's hash first, and `apply-patch` rolls back when the result does not match. `apply-patch --validate` recomputes the base hash instead of trusting the stored one ([\#1244](<https://github.com/maplibre/martin/issues/1244>), [\#3916](<https://github.com/maplibre/martin/pull/3916>)). See [Diffing MBTiles](<https://maplibre.org/martin/mbtiles-diff/>).
+- A local PMTiles archive renamed over a source while it opens is noticed on the first read, and the source reloads. Before, the old file was served until the next change ([\#3897](<https://github.com/maplibre/martin/pull/3897>)).
+- `actix-http` 3.20.3 and `actix-web` 4.18.2 fix RUSTSEC-2026-0446, RUSTSEC-2026-0447 and RUSTSEC-2026-0448 ([\#3912](<https://github.com/maplibre/martin/pull/3912>)).
+
+### Performance
+
+- Local PMTiles archives bigger than memory are served without the 2.0 slowdown, by reading the file instead of a memory map. On OpenFreeMap's 87 GB planet on a c8g.xlarge, Martin served 11,000 tiles/s at p99 under 50 ms, against 1,750 for 2.0.0-beta.4 and 5,500 for 1.16.1 ([\#3858](<https://github.com/maplibre/martin/pull/3858>)). A local archive is checked for changes at most once a second, off the async workers, so a changed archive is noticed up to a second later ([\#3900](<https://github.com/maplibre/martin/pull/3900>)).
+- A connection waiting on a slow client keeps a reference to the tile instead of its own copy. With 1,000 stalled clients on Berlin's 50 largest tiles, memory per client fell from 193 KB to 12.5 KB (`actix-http` 3.21.0) ([\#3923](<https://github.com/maplibre/martin/pull/3923>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a build with `--features unstable-duckdb`, and its configuration may still change.
+
+- DuckDB S3 secrets are built from the same options as the object store. `aws_endpoint_url_s3` always wins over `aws_endpoint`, and `skip_signature` also accepts `on`, `yes` and `y` ([\#3872](<https://github.com/maplibre/martin/pull/3872>)).
+- A directory given on the command line no longer fails as an unrecognizable connection. Before, DuckDB skipping it undid the claim of the file sources before it ([\#3893](<https://github.com/maplibre/martin/pull/3893>)).
+
+### Other
+
+- *(docs)* schema examples for the optional DuckDB fields ([\#3894](<https://github.com/maplibre/martin/pull/3894>))
+- *(ci)* more reliable CI and release PRs ([\#3892](<https://github.com/maplibre/martin/pull/3892>), [\#3896](<https://github.com/maplibre/martin/pull/3896>), [\#3899](<https://github.com/maplibre/martin/pull/3899>), [\#3924](<https://github.com/maplibre/martin/pull/3924>), [\#3925](<https://github.com/maplibre/martin/pull/3925>), [\#3930](<https://github.com/maplibre/martin/pull/3930>))
+
+## [2.0.0-beta.6](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.5...martin-v2.0.0-beta.6>) - 2026-11-04
+
+> \[!NOTE\] This is the sixth beta of Martin 2.0. It has one breaking change relative to [2.0.0-beta.5](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.5>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Breaking changes
+
+- The `unstable-generate` cargo feature is gone. Bulk mode, table `layers` and `martin test` are built with `postgres`, which now also enables `mbtiles` ([\#3891](<https://github.com/maplibre/martin/pull/3891>)). Builds that pass `--features unstable-generate` fail and pass `postgres` instead. Default builds, release binaries and Docker images need no change.
+
+### Added
+
+- The release binaries and Docker images include [`martin cp --mode bulk`](<https://maplibre.org/martin/martin-generate/>), which reads each table once and builds the whole tileset itself, as MBTiles or PMTiles. They also include table [`layers`](<https://maplibre.org/martin/sources-pg-layers/>) and [`martin test`](<https://maplibre.org/martin/martin-test/>) ([\#3891](<https://github.com/maplibre/martin/pull/3891>)). On a Germany extract (zooms 0 to 14, 16 threads), bulk mode built a tileset with one layer per table in under 2 minutes, where tile mode took about 20. PostgreSQL used about 100 CPU seconds instead of 10,300. With `layers`, the same data takes about 1 minute. `--mode auto` still picks `tile`, and the configuration of `layers` may still change.
+
+```bash
+martin cp --mode bulk --output-file germany.pmtiles --max-zoom 14 postgres://localhost/osm
+```
+
+- Release archives include an SPDX SBOM, `martin.spdx.json` ([\#3888](<https://github.com/maplibre/martin/pull/3888>)). Each release also has a `provenance.json` attestation bundle, so `gh attestation verify --bundle` checks a download without network access. See [installation](<https://maplibre.org/martin/installation/>) ([\#3874](<https://github.com/maplibre/martin/pull/3874>)).
+
+### Fixed
+
+- `mbtiles summary`, and `mbtiles copy` from an MBTiles file without a unique tile index, print a warning instead of failing. `mbtiles copy` adds the index to its output, so it repairs the file. Martin logs a warning when it serves such a file, and writing into one still fails ([\#782](<https://github.com/maplibre/martin/issues/782>), [\#3870](<https://github.com/maplibre/martin/issues/3870>), [\#3871](<https://github.com/maplibre/martin/pull/3871>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a build with `--features unstable-duckdb`, and its configuration may still change.
+
+- DuckDB sources work with DuckDB 2.0. Before, discovery failed on it and auto-publish found no tables ([\#3864](<https://github.com/maplibre/martin/pull/3864>)).
+
+### Other
+
+- *(deps)* update `pmtiles` to 0.26, `duckdb` to allow 2.0, `vt100` to 0.18, `hotpath`, `maplibre-gl` to 6.16 and the frontend's npm dependencies, the PostGIS image, the pre-commit hooks and the GitHub Actions, and drop the last crates still on `syn` 1 and the `wkb` git patch ([\#3879](<https://github.com/maplibre/martin/pull/3879>), [\#3860](<https://github.com/maplibre/martin/pull/3860>), [\#3865](<https://github.com/maplibre/martin/pull/3865>), [\#3878](<https://github.com/maplibre/martin/pull/3878>), [\#3863](<https://github.com/maplibre/martin/pull/3863>), [\#3880](<https://github.com/maplibre/martin/pull/3880>), [\#3875](<https://github.com/maplibre/martin/pull/3875>), [\#3876](<https://github.com/maplibre/martin/pull/3876>), [\#3877](<https://github.com/maplibre/martin/pull/3877>), [\#3862](<https://github.com/maplibre/martin/pull/3862>), [\#3881](<https://github.com/maplibre/martin/pull/3881>), [\#3854](<https://github.com/maplibre/martin/pull/3854>), [\#3853](<https://github.com/maplibre/martin/pull/3853>), [\#3883](<https://github.com/maplibre/martin/pull/3883>), [\#3890](<https://github.com/maplibre/martin/pull/3890>))
+- *(ci)* more reliable CI ([\#3866](<https://github.com/maplibre/martin/pull/3866>), [\#3867](<https://github.com/maplibre/martin/pull/3867>), [\#3884](<https://github.com/maplibre/martin/pull/3884>), [\#3885](<https://github.com/maplibre/martin/pull/3885>))
+
+## [2.0.0-beta.5](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.4...martin-v2.0.0-beta.5>) - 2026-10-29
+
+> \[!NOTE\] This is the fifth beta of Martin 2.0. It has one breaking change relative to [2.0.0-beta.4](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.4>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Breaking changes
+
+- Rendered WebP tiles and static images are lossy at quality 80 instead of lossless, and JPEG goes from quality 75 to 80 ([\#3813](<https://github.com/maplibre/martin/pull/3813>)). The median rendered WebP tile went from 62.6 KB to 10.3 KB. Bytes and `ETag`s change once on upgrade. Set `styles.rendering.quality: { webp: lossless, jpeg: 75 }` for the previous output. See [quality](<https://maplibre.org/martin/sources-styles/rendering/#quality>).
+
+### Added
+
+- Martin serves its tiles, styles and rendered maps through the [OGC API](<https://maplibre.org/martin/ogc-api/>) under `/ogc`, for tools that only speak OGC, such as GDAL. It is in the default build, as the `ogcapi` feature. OGC API - Tiles serves every tile source as a collection, with tilesets and tile matrix sets ([\#3763](<https://github.com/maplibre/martin/pull/3763>), [\#3764](<https://github.com/maplibre/martin/pull/3764>)). OGC API - Styles lists the styles ([\#3800](<https://github.com/maplibre/martin/pull/3800>)), and `/ogc/api` serves the OpenAPI 3.1 definition ([\#3801](<https://github.com/maplibre/martin/pull/3801>)). With rendering enabled, OGC API - Maps draws styles and raster sources as PNG, JPEG or GeoTIFF images and map tiles ([\#3802](<https://github.com/maplibre/martin/pull/3802>), [\#3803](<https://github.com/maplibre/martin/pull/3803>), [\#3804](<https://github.com/maplibre/martin/pull/3804>), [\#3805](<https://github.com/maplibre/martin/pull/3805>), [\#3806](<https://github.com/maplibre/martin/pull/3806>)). The official OGC test suites run against Martin in CI ([\#3765](<https://github.com/maplibre/martin/pull/3765>), [\#3771](<https://github.com/maplibre/martin/pull/3771>), [\#3799](<https://github.com/maplibre/martin/pull/3799>)).
+- `cog.stac` serves the imagery a STAC API such as [Earth Search](<https://earth-search.aws.element84.com/v1>) finds for each tile as one source, reprojected from each scene's UTM zone to Web Mercator ([\#3814](<https://github.com/maplibre/martin/pull/3814>), [\#3815](<https://github.com/maplibre/martin/pull/3815>), [\#3816](<https://github.com/maplibre/martin/pull/3816>)). See [Imagery from a STAC API](<https://maplibre.org/martin/sources-cog-files/#imagery-from-a-stac-api>).
+
+```yaml
+cog:
+  aws_request_payer: true
+  stac:
+    naip:
+      url: https://earth-search.aws.element84.com/v1
+      collection: naip
+      asset: image
+      minzoom: 13
+```
+
+- `cog.tile_index` serves the COGs a `gdaltindex` GeoPackage lists as one source ([\#3820](<https://github.com/maplibre/martin/pull/3820>)). See [Imagery listed by a tile index](<https://maplibre.org/martin/sources-cog-files/#imagery-listed-by-a-tile-index>) and the [NAIP recipe](<https://maplibre.org/martin/recipe-cog-naip/>).
+- COG sources re-encode their tiles with `format` (`png`, `webp` or `jpeg`), `quality` and `background` ([\#3822](<https://github.com/maplibre/martin/pull/3822>), [\#3823](<https://github.com/maplibre/martin/pull/3823>)). WebP at quality 80 is 5 to 12 times smaller than PNG on NAIP. See [Tile format](<https://maplibre.org/martin/sources-cog-files/#tile-format>).
+- COGs stored in uncompressed strips are served, cut into 256 px tiles, and overviews can be pages that halve in size. A mosaic file without GeoTIFF tags is placed at its mosaic tile ([\#3728](<https://github.com/maplibre/martin/pull/3728>)).
+- `martin cp --delete-meta KEY` deletes a metadata key, next to `--set-meta` ([\#1081](<https://github.com/maplibre/martin/issues/1081>), [\#3777](<https://github.com/maplibre/martin/pull/3777>)). `mbtiles meta-update` takes both flags ([\#3755](<https://github.com/maplibre/martin/pull/3755>)).
+- FreeBSD 14.0+ binaries for x86\_64 and aarch64, and an `x86_64-unknown-freebsd-legacycpu` tarball ([\#3783](<https://github.com/maplibre/martin/pull/3783>)).
+- `--features fips` builds Martin with FIPS 140-3 compliant TLS. No release binary is built with it. See [installation](<https://maplibre.org/martin/installation/>) ([\#3809](<https://github.com/maplibre/martin/pull/3809>)).
+
+### Fixed
+
+- `--order-by` no longer breaks tables without an id column, which includes every auto-published table unless `id_columns` is set. Before, all their tiles failed with an SQL syntax error ([\#3762](<https://github.com/maplibre/martin/pull/3762>)).
+- Table `properties` keep the order the config lists them in. Before, they were sorted by name ([\#3810](<https://github.com/maplibre/martin/pull/3810>)).
+- A source no longer advertises zooms above 30 in its TileJSON. It is capped with a warning naming the source ([\#3772](<https://github.com/maplibre/martin/pull/3772>)).
+- A static image with a fractional pixel ratio, such as `@1.005x`, has its own size. Before, a cached `@1x` renderer answered it ([\#3753](<https://github.com/maplibre/martin/pull/3753>)).
+- Rendered image encodes stay limited to the number of cores when clients disconnect, for example while a map is panned quickly ([\#3750](<https://github.com/maplibre/martin/pull/3750>)).
+- A configuration error inside a `pmtiles`, `mbtiles`, `cog`, `geojson`, `styles`, `sprites` or `fonts` section points at the bad value instead of the section's first key ([\#3748](<https://github.com/maplibre/martin/pull/3748>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a build with `--features unstable-generate`, and its configuration may still change.
+
+- [`martin test`](<https://maplibre.org/martin/martin-test/>) renders real rows through the `layers` of table sources in bulk mode, and keeps the result in a spec file ([\#3685](<https://github.com/maplibre/martin/pull/3685>), [\#3686](<https://github.com/maplibre/martin/pull/3686>), [\#3688](<https://github.com/maplibre/martin/pull/3688>), [\#3696](<https://github.com/maplibre/martin/pull/3696>), [\#3697](<https://github.com/maplibre/martin/pull/3697>), [\#3741](<https://github.com/maplibre/martin/pull/3741>), [\#3749](<https://github.com/maplibre/martin/pull/3749>)). `generate` finds a row for each path a feature can take through a layer, and reviews new and changed cases in the terminal. `run` shows how the cases changed after a change to the layers.
+- Bulk mode matches tile mode more closely: halves round to even ([\#3766](<https://github.com/maplibre/martin/pull/3766>), [\#3778](<https://github.com/maplibre/martin/pull/3778>)), what lies on a tile's buffer edge is kept ([\#3767](<https://github.com/maplibre/martin/pull/3767>)), tiles for points and unclipped features are picked from the source geometry ([\#3780](<https://github.com/maplibre/martin/pull/3780>)), simplification keeps the first of equally far vertices ([\#3779](<https://github.com/maplibre/martin/pull/3779>)), unclipped features are whole in every tile any part reaches ([\#3731](<https://github.com/maplibre/martin/pull/3731>)), MultiPolygon parts that round onto each other merge ([\#3752](<https://github.com/maplibre/martin/pull/3752>)), a multipoint with an `EMPTY` part is kept ([\#3751](<https://github.com/maplibre/martin/pull/3751>)), and MLT is encoded with the configured `convert_to_mlt` settings ([\#3761](<https://github.com/maplibre/martin/pull/3761>)).
+- A polygon ring in a tile that gets its whole polygon starts where `ST_AsMVTGeom` starts it. [`--mvt-quirk`](<https://maplibre.org/martin/martin-generate/#mvt-quirks>) `preserve-ring-start` keeps the source start, and `keep-unused-keys` lists every key the config gives a layer, as `ST_AsMVT` does ([\#3811](<https://github.com/maplibre/martin/pull/3811>), [\#3812](<https://github.com/maplibre/martin/pull/3812>)).
+- Bulk mode stops on a geometry a tile cannot hold, such as a `GEOMETRYCOLLECTION` or `TRIANGLE`, naming the source and feature and printing a query that counts such rows. Before, it skipped them or drew a wrong point ([\#3756](<https://github.com/maplibre/martin/pull/3756>), [\#3757](<https://github.com/maplibre/martin/pull/3757>)).
+- Bulk mode reads `--mbtiles-type`, `--skip-agg-tiles-hash`, `--set-meta` and `--delete-meta`. The flags it cannot read each get their own reason, and a config with `max_feature_count` is refused instead of silently ignored ([\#3840](<https://github.com/maplibre/martin/pull/3840>)).
+- Bulk mode is faster on a Germany extract: CEL comparisons and boolean logic skip the interpreter (layered -9.6%) ([\#3830](<https://github.com/maplibre/martin/pull/3830>)), up to 4096 sort runs merge at once instead of 256 (plain -4.8%) ([\#3831](<https://github.com/maplibre/martin/pull/3831>)), and small polygons are checked without a grid (render CPU -8%) ([\#3832](<https://github.com/maplibre/martin/pull/3832>)).
+- DuckDB sources (`unstable-duckdb`) no longer publish a configured table a second time, nor take the id of a broken one, so `points.1` can become `points` ([\#3692](<https://github.com/maplibre/martin/pull/3692>)).
+
+### Other
+
+- *(docs)* the OGC API and `martin test` with diagrams, five top-level tabs and a fuller troubleshooting page ([\#3773](<https://github.com/maplibre/martin/pull/3773>), [\#3741](<https://github.com/maplibre/martin/pull/3741>), [\#3743](<https://github.com/maplibre/martin/pull/3743>))
+- *(deps)* update `mlt-core` to 0.22.1, `spreet` to 0.14 (dropping the unmaintained `ttf-parser` and `rustybuzz`), `oxipng`, `similar`, `vt100`, `roxmltree`, the Docker images and the pre-commit hooks, and bump `ctutils` past RUSTSEC-2026-0385 ([\#3833](<https://github.com/maplibre/martin/pull/3833>), [\#3781](<https://github.com/maplibre/martin/pull/3781>), [\#3797](<https://github.com/maplibre/martin/pull/3797>), [\#3790](<https://github.com/maplibre/martin/pull/3790>), [\#3789](<https://github.com/maplibre/martin/pull/3789>), [\#3788](<https://github.com/maplibre/martin/pull/3788>), [\#3792](<https://github.com/maplibre/martin/pull/3792>), [\#3791](<https://github.com/maplibre/martin/pull/3791>), [\#3784](<https://github.com/maplibre/martin/pull/3784>), [\#3785](<https://github.com/maplibre/martin/pull/3785>), [\#3754](<https://github.com/maplibre/martin/pull/3754>), [\#3740](<https://github.com/maplibre/martin/pull/3740>), [\#3730](<https://github.com/maplibre/martin/pull/3730>), [\#3798](<https://github.com/maplibre/martin/pull/3798>), [\#3839](<https://github.com/maplibre/martin/pull/3839>))
+- *(ci)* faster and more reliable CI and benchmarks ([\#3793](<https://github.com/maplibre/martin/pull/3793>), [\#3760](<https://github.com/maplibre/martin/pull/3760>), [\#3782](<https://github.com/maplibre/martin/pull/3782>), [\#3739](<https://github.com/maplibre/martin/pull/3739>), [\#3747](<https://github.com/maplibre/martin/pull/3747>), [\#3774](<https://github.com/maplibre/martin/pull/3774>), [\#3775](<https://github.com/maplibre/martin/pull/3775>), [\#3794](<https://github.com/maplibre/martin/pull/3794>), [\#3795](<https://github.com/maplibre/martin/pull/3795>), [\#3796](<https://github.com/maplibre/martin/pull/3796>), [\#3819](<https://github.com/maplibre/martin/pull/3819>), [\#3835](<https://github.com/maplibre/martin/pull/3835>), [\#3836](<https://github.com/maplibre/martin/pull/3836>), [\#3837](<https://github.com/maplibre/martin/pull/3837>))
+
+## [2.0.0-beta.4](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.3...martin-v2.0.0-beta.4>) - 2026-10-22
+
+> \[!NOTE\] This is the fourth beta of Martin 2.0. It has four breaking changes relative to [2.0.0-beta.3](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.3>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
+
+### Breaking changes
+
+- PostgreSQL sources need PostgreSQL 15 or newer, up from 12 ([\#3563](<https://github.com/maplibre/martin/pull/3563>)). See [migration](<https://maplibre.org/martin/migration-guide/#postgresql-sources-need-postgresql-15-and-postgis-35>).
+- PMTiles and MBTiles tiles send `Cache-Control: max-age=0, stale-while-revalidate=86400` when no `cache_control` is configured. Before, they sent none ([\#3552](<https://github.com/maplibre/martin/pull/3552>)). A returning visitor's browser draws its cached tiles at once and revalidates them in the background, so a rewritten archive shows up on the next load. A quick zoom in and out on a Berlin archive over 4G went from 827 ms to 345 ms. Set `cache_control: no-cache` for the previous behaviour. See [migration](<https://maplibre.org/martin/migration-guide/#pmtiles-and-mbtiles-tiles-attach-the-cache-control-header-by-default>).
+- COG sources are stable and part of the default build. Builds that pass `--features unstable-cog` pass `cog` instead ([\#3626](<https://github.com/maplibre/martin/pull/3626>)). See [migration](<https://maplibre.org/martin/migration-guide/#cargo-features-were-merged>).
+- An auto-published PostgreSQL table no longer takes the id of a table that was skipped, so `roads.1` can become `roads`. A configured table is no longer published a second time when the catalog spells it in a different case ([\#3675](<https://github.com/maplibre/martin/pull/3675>)).
+
+### Added
+
+- COGs are read with the new [`cog-tiles`](<https://crates.io/crates/cog-tiles>) crate ([\#3620](<https://github.com/maplibre/martin/pull/3620>)). Gray and ZSTD COGs are served, PixelIsPoint files are placed correctly, and RGBA JPEG tiles are re-encoded as PNG. An image off the tile grid is skipped with a warning instead of being served shifted. Rotated, sheared or flipped images are rejected instead of being served misplaced.
+- `cog.mosaics` serves many COG files, one per tile at a fixed zoom, as one source. `path` names each file with `{quadkey}`, or `{x}` and `{y}` with an optional `{z}` ([\#3621](<https://github.com/maplibre/martin/pull/3621>), [\#3626](<https://github.com/maplibre/martin/pull/3626>)). Files open on first use and are kept for `file_expiry`, or closed early after `file_idle_timeout`. See the [documentation](<https://maplibre.org/martin/sources-cog-files/#mosaic-of-many-cogs>).
+
+```yaml
+cog:
+  mosaics:
+    ortho:
+      path: s3://my-bucket/ortho/{quadkey}.tif
+      zoom: 16
+```
+
+- `postgres.order_by` (or `--order-by`) sorts table features by id, `id-asc` or `id-desc`, so `max_feature_count` drops a predictable set of features ([\#1455](<https://github.com/maplibre/martin/issues/1455>), [\#3572](<https://github.com/maplibre/martin/pull/3572>)).
+- `styles.rendering.ambient_cache_size_mb` sizes MapLibre Native's own cache of fetched tiles, glyphs and sprites, or turns it off with `0` ([\#3609](<https://github.com/maplibre/martin/pull/3609>)). When a style's sources are Martin's own, that cache only costs CPU.
+- `--cache-size` and `mbtiles` size flags take human-readable sizes such as `512MB` or `1GiB`. A bare number is still MB ([\#3596](<https://github.com/maplibre/martin/pull/3596>)).
+- `mbtiles` installs with `cargo binstall` ([\#3570](<https://github.com/maplibre/martin/pull/3570>)).
+
+### Fixed
+
+- Martin refuses to start on an SRID PostGIS has no code for (outside 1 to 999999) and on an unknown placeholder in a source id format. Before, both failed later or published broken sources ([\#3678](<https://github.com/maplibre/martin/pull/3678>)).
+- A configuration error in a top-level server key such as `cors` or `observability` points at the bad value instead of the key ([\#3695](<https://github.com/maplibre/martin/pull/3695>)).
+- A PMTiles file under a polled object-store prefix that is also listed in `pmtiles.sources` is served once, under its configured id and settings. Before, the prefix poller replaced it with a default source ([\#3452](<https://github.com/maplibre/martin/issues/3452>), [\#3594](<https://github.com/maplibre/martin/pull/3594>)). Remote COG prefixes get the same fix.
+- Martin builds with GCC 16 and newer clang (`libdeflater` 1.26.1) ([\#3608](<https://github.com/maplibre/martin/issues/3608>), [\#3623](<https://github.com/maplibre/martin/pull/3623>)).
+
+### Performance
+
+- The base Docker images ship PGO-optimized binaries (and BOLT on x86\_64). PostGIS throughput rose by 3 to 7% ([\#3569](<https://github.com/maplibre/martin/pull/3569>)).
+- A configured table without `geometry_type` keeps its column's geometry type, so its tile query skips `ST_CurveToLine` ([\#3668](<https://github.com/maplibre/martin/pull/3668>)).
+
+### Unstable
+
+> \[!WARNING\] None of this is in the release binaries. It needs a build with `--features unstable-generate`, and its configuration may still change.
+
+- `martin cp --mode bulk` reads each table once and builds the whole tileset itself, as MBTiles or PMTiles, using a method adapted from [Planetiler](<https://github.com/onthegomap/planetiler>). See [Generating Tilesets](<https://maplibre.org/martin/martin-generate/>) ([\#3510](<https://github.com/maplibre/martin/pull/3510>), [\#3511](<https://github.com/maplibre/martin/pull/3511>), [\#3512](<https://github.com/maplibre/martin/pull/3512>), [\#3513](<https://github.com/maplibre/martin/pull/3513>), [\#3514](<https://github.com/maplibre/martin/pull/3514>), [\#3515](<https://github.com/maplibre/martin/pull/3515>), [\#3517](<https://github.com/maplibre/martin/pull/3517>), [\#3553](<https://github.com/maplibre/martin/pull/3553>), [\#3554](<https://github.com/maplibre/martin/pull/3554>), [\#3629](<https://github.com/maplibre/martin/pull/3629>)).
+- PostgreSQL table sources take [`layers`](<https://maplibre.org/martin/sources-pg-layers/>) with CEL `where`, zoom and id expressions, attribute maps, per-feature `rules` and `sort_by` ([\#3547](<https://github.com/maplibre/martin/pull/3547>), [\#3555](<https://github.com/maplibre/martin/pull/3555>), [\#3556](<https://github.com/maplibre/martin/pull/3556>), [\#3557](<https://github.com/maplibre/martin/pull/3557>), [\#3558](<https://github.com/maplibre/martin/pull/3558>), [\#3559](<https://github.com/maplibre/martin/pull/3559>), [\#3617](<https://github.com/maplibre/martin/pull/3617>)). The server tiles a table with `layers` through the same engine, in prefetched blocks ([\#3548](<https://github.com/maplibre/martin/pull/3548>), [\#3632](<https://github.com/maplibre/martin/pull/3632>), [\#3633](<https://github.com/maplibre/martin/pull/3633>), [\#3651](<https://github.com/maplibre/martin/pull/3651>)), and applies a layer's `geometry` and `where` in the table query ([\#3660](<https://github.com/maplibre/martin/pull/3660>), [\#3661](<https://github.com/maplibre/martin/pull/3661>), [\#3662](<https://github.com/maplibre/martin/pull/3662>), [\#3663](<https://github.com/maplibre/martin/pull/3663>), [\#3671](<https://github.com/maplibre/martin/pull/3671>)).
+- Bulk mode is faster: RDP ranks each feature once ([\#3622](<https://github.com/maplibre/martin/pull/3622>)), tables are read over ctid ranges on several connections ([\#3643](<https://github.com/maplibre/martin/pull/3643>)) and views split by `abs(id) % 32` ([\#3659](<https://github.com/maplibre/martin/pull/3659>)), and the external sort, merge and encode do less work ([\#3618](<https://github.com/maplibre/martin/pull/3618>), [\#3619](<https://github.com/maplibre/martin/pull/3619>), [\#3624](<https://github.com/maplibre/martin/pull/3624>), [\#3650](<https://github.com/maplibre/martin/pull/3650>), [\#3652](<https://github.com/maplibre/martin/pull/3652>), [\#3653](<https://github.com/maplibre/martin/pull/3653>), [\#3669](<https://github.com/maplibre/martin/pull/3669>), [\#3682](<https://github.com/maplibre/martin/pull/3682>), [\#3684](<https://github.com/maplibre/martin/pull/3684>)).
+- Bulk mode fixes: `--bbox` keeps every feature of the tiles it touches and stays inside +-180 ([\#3699](<https://github.com/maplibre/martin/pull/3699>), [\#3704](<https://github.com/maplibre/martin/pull/3704>)), and keeps rows of tables in projected CRSs ([\#3657](<https://github.com/maplibre/martin/pull/3657>)). Engine-served tiles read past the buffer edge ([\#3658](<https://github.com/maplibre/martin/pull/3658>)), and `max_feature_count` with a layer `where` or `geometry` is refused ([\#3656](<https://github.com/maplibre/martin/pull/3656>)). Signals, encodings, discovery warnings and scan timeouts are handled ([\#3606](<https://github.com/maplibre/martin/pull/3606>)).
+- DuckDB sources (`unstable-duckdb`) refuse an unknown `source_id_format` placeholder at config load ([\#3691](<https://github.com/maplibre/martin/pull/3691>)).
+
+### Other
+
+- Log lines carry their values as structured fields, such as `cache.name` or `tile.coord`, instead of inside the message ([\#3602](<https://github.com/maplibre/martin/pull/3602>)).
+- *(docs)* diagrams across the source, MBTiles and postprocessing pages, the architecture of bulk mode, and fixed changelog anchors ([\#3584](<https://github.com/maplibre/martin/pull/3584>), [\#3585](<https://github.com/maplibre/martin/pull/3585>), [\#3586](<https://github.com/maplibre/martin/pull/3586>), [\#3588](<https://github.com/maplibre/martin/pull/3588>), [\#3571](<https://github.com/maplibre/martin/pull/3571>), [\#3627](<https://github.com/maplibre/martin/pull/3627>), [\#3561](<https://github.com/maplibre/martin/pull/3561>))
+- *(deps)* update `mlt-core` to 0.22.0, `pmtiles` to 0.25, `serde-saphyr` to v2, `rstest`, the AWS crates, `map-tile-toolkit` (now in this repository), the Docker images, the frontend's npm dependencies and the GitHub Actions, and bump crates past RUSTSEC advisories ([\#3712](<https://github.com/maplibre/martin/pull/3712>), [\#3705](<https://github.com/maplibre/martin/pull/3705>), [\#3706](<https://github.com/maplibre/martin/pull/3706>), [\#3708](<https://github.com/maplibre/martin/pull/3708>), [\#3709](<https://github.com/maplibre/martin/pull/3709>), [\#3710](<https://github.com/maplibre/martin/pull/3710>), [\#3711](<https://github.com/maplibre/martin/pull/3711>), [\#3713](<https://github.com/maplibre/martin/pull/3713>), [\#3714](<https://github.com/maplibre/martin/pull/3714>), [\#3715](<https://github.com/maplibre/martin/pull/3715>), [\#3598](<https://github.com/maplibre/martin/pull/3598>), [\#3611](<https://github.com/maplibre/martin/pull/3611>), [\#3601](<https://github.com/maplibre/martin/pull/3601>), [\#3600](<https://github.com/maplibre/martin/pull/3600>), [\#3648](<https://github.com/maplibre/martin/pull/3648>), [\#3575](<https://github.com/maplibre/martin/pull/3575>), [\#3576](<https://github.com/maplibre/martin/pull/3576>), [\#3597](<https://github.com/maplibre/martin/pull/3597>), [\#3616](<https://github.com/maplibre/martin/pull/3616>), [\#3703](<https://github.com/maplibre/martin/pull/3703>), [\#3574](<https://github.com/maplibre/martin/pull/3574>), [\#3577](<https://github.com/maplibre/martin/pull/3577>), [\#3599](<https://github.com/maplibre/martin/pull/3599>), [\#3607](<https://github.com/maplibre/martin/pull/3607>), [\#3645](<https://github.com/maplibre/martin/pull/3645>), [\#3681](<https://github.com/maplibre/martin/pull/3681>))
+- *(ci)* faster and cheaper CI, release binaries built nightly, and pre-commit hooks run with prek ([\#3528](<https://github.com/maplibre/martin/pull/3528>), [\#3541](<https://github.com/maplibre/martin/pull/3541>), [\#3551](<https://github.com/maplibre/martin/pull/3551>), [\#3564](<https://github.com/maplibre/martin/pull/3564>), [\#3565](<https://github.com/maplibre/martin/pull/3565>), [\#3566](<https://github.com/maplibre/martin/pull/3566>), [\#3567](<https://github.com/maplibre/martin/pull/3567>), [\#3573](<https://github.com/maplibre/martin/pull/3573>), [\#3680](<https://github.com/maplibre/martin/pull/3680>))
+
 ## [2.0.0-beta.3](<https://github.com/maplibre/martin/compare/martin-v2.0.0-beta.2...martin-v2.0.0-beta.3>) - 2026-10-09
 
 > \[!NOTE\] This is the third beta of Martin 2.0. It has three breaking changes relative to [2.0.0-beta.2](<https://github.com/maplibre/martin/releases/tag/martin-v2.0.0-beta.2>), listed below. If you are coming from 1.x, read the [migration guide](<https://maplibre.org/martin/migration-guide/>) first.
@@ -538,7 +836,7 @@ It is still early and not currently entirely plumbed through the system, but it 
 
 We added the core machinery for static (single-image) rendering.
 
-This allows you to do static rendering such as for example this OG-image showing the :
+This allows you to do static rendering such as for example this OG-image showing the : ![OG-image](<https://nav.tum.de/api/locations/mi/preview>)
 
 Done in [\#2804](<https://github.com/maplibre/martin/pull/2804>).
 
@@ -936,6 +1234,8 @@ Done in [\#2412](<https://github.com/maplibre/martin/pull/2412>), [\#2426](<http
 ### Click to copy when clicking on various IDs in the UI
 
 When clicking on various IDs in the UI, a click to copy feature is now available.
+
+![image](<https://github.com/user-attachments/assets/6d062bb1-18f1-4827-a378-44b141eb11d5>)
 
 Done in [\#2427](<https://github.com/maplibre/martin/pull/2427>) by @todtb
 

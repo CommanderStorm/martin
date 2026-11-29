@@ -6,7 +6,7 @@ Use this guide to update an existing Martin setup after a major release. See the
 
 Martin 2.0 removes deprecated options and changes several defaults. Existing routes and legacy URL redirects remain available when their Cargo features are enabled. The configuration file format is unchanged apart from the keys and substitution syntax below.
 
-Review the [database versions](<#postgresql-sources-need-postgresql-15-and-postgis-35>), [`martin cp`](<#martin-cp-is-now-martin-cp>), the [terminal dashboard](<#the-terminal-dashboard-is-on-by-default>), the [web UI](<#the-web-ui-is-served-to-localhost-by-default>), [archive tile caching](<#pmtiles-and-mbtiles-tiles-attach-the-cache-control-header-by-default>), [cache keys](<#cache-sizes-have-one-spelling>) and the [MBTiles schema](<#normalized-mbtiles-files-use-tiles_shallow-and-tiles_data>) even if 1.x showed no deprecation warnings.
+Review the [database versions](<#postgresql-sources-need-postgresql-15-and-postgis-35>), [`martin cp`](<#martin-cp-is-now-martin-cp>), the [terminal dashboard](<#the-terminal-dashboard-is-on-by-default>), the [web UI](<#the-web-ui-is-served-to-localhost-by-default>), [archive tile caching](<#pmtiles-and-mbtiles-tiles-attach-the-cache-control-header-by-default>), [cache keys](<#cache-sizes-have-one-spelling>), the [MBTiles schema](<#normalized-mbtiles-files-use-tiles_shallow-and-tiles_data>) and the [Docker images](<#docker-images-have-no-shell-and-run-as-a-non-root-user>) even if 1.x showed no deprecation warnings.
 
 ### `martin-cp` is now `martin cp`
 
@@ -21,13 +21,19 @@ martin cp --output-file tileset.mbtiles --source my_source postgres://postgres@l
 
 See [Generating Tiles in Bulk](<https://maplibre.org/martin/martin-cp/index.md>).
 
+### `mbtiles` is released separately
+
+The Martin release archives and Debian package contain only `martin`. Get `mbtiles` from the `mbtiles-<target>` archives on the [`mbtiles-v*` releases](<https://github.com/maplibre/martin/releases?q=mbtiles-v&expanded=true>), with `cargo binstall mbtiles`, or from the Docker image, which still includes it.
+
+See [MBTiles tool](<https://maplibre.org/martin/mbtiles/index.md>).
+
 ### The terminal dashboard is on by default
 
 Remove `--tui`. Martin now shows the dashboard when stdout is a terminal. Use `--no-tui` for the log stream instead. When stdout is not a terminal, as in a service or pipe, Martin keeps the plain log automatically.
 
 The dashboard's log pane follows `RUST_LOG_FORMAT` and defaults to `pretty`.
 
-See [Terminal dashboard](<https://maplibre.org/martin/run-with-cli/#terminal-dashboard>).
+See [Terminal dashboard](<https://maplibre.org/martin/run-with-cli/index.md>).
 
 ### The web UI is served to localhost by default
 
@@ -106,7 +112,7 @@ docker run -p 3000:3000 ghcr.io/maplibre/martin postgres://postgres@postgres.exa
 docker run -p 3000:3000 -e DATABASE_URL -v "$PWD/config.yaml:/config.yaml" ghcr.io/maplibre/martin --config /config.yaml
 ```
 
-See [Environment Variables](<https://maplibre.org/martin/env-vars/index.md>) and [SSL Connections](<https://maplibre.org/martin/pg-connections/#ssl-connections>).
+See [Environment Variables](<https://maplibre.org/martin/env-vars/index.md>) and [SSL Connections](<https://maplibre.org/martin/pg-connections/index.md#ssl-connections>).
 
 ### Default values in the configuration file use `${VAR:-default}`
 
@@ -145,7 +151,7 @@ pmtiles:
     size_mb: 128
 ```
 
-See the `cache` section of the [full configuration](<https://maplibre.org/martin/config-file/#full-configuration>).
+See the `cache` section of the [full configuration](<https://maplibre.org/martin/config-file/index.md#full-configuration>).
 
 ### Object storage options use their `object_store` names
 
@@ -168,7 +174,7 @@ pmtiles:
 
 A public bucket previously accessed with `AWS_SKIP_CREDENTIALS=1` can now fail during instance credential lookup outside AWS. The error does not name the removed variable. Set `skip_signature: true` for unsigned requests. This requires a configuration file, including when replacing a command such as `martin s3://public-bucket/tiles.pmtiles`.
 
-See [Remote files and prefixes](<https://maplibre.org/martin/sources-pmtiles/#remote-files-and-prefixes>).
+See [Remote files and prefixes](<https://maplibre.org/martin/sources-pmtiles/index.md#remote-files-and-prefixes>).
 
 ### Plain `http://` sources must opt in
 
@@ -183,7 +189,7 @@ pmtiles:
 
 The bare command `martin http://tiles.internal/tiles.pmtiles` needs a configuration file to enable `allow_http`.
 
-See [HTTP(S)](<https://maplibre.org/martin/sources-pmtiles/#https>).
+See [HTTP(S)](<https://maplibre.org/martin/sources-pmtiles/index.md#https>).
 
 ### Normalized MBTiles files use `tiles_shallow` and `tiles_data`
 
@@ -193,7 +199,7 @@ Existing `map` and `images` files remain readable. Copying one to a new file wit
 
 New normalized files have no per-tile hashes or `tiles_with_hash` view. `mbtiles validate` checks tile references instead. `agg_tiles_hash` still covers the content. Choose `flat-with-hash` if you need per-tile hashes.
 
-See [MBTiles Schemas](<https://maplibre.org/martin/mbtiles-schema/#normalized>).
+See [MBTiles Schemas](<https://maplibre.org/martin/mbtiles-schema/index.md#normalized>).
 
 ### Rendering is not part of the default build
 
@@ -203,11 +209,54 @@ Rendering is stable as of 2.0. The configuration is unchanged. Set `styles.rende
 
 See [Server-side raster tile rendering](<https://maplibre.org/martin/sources-styles/rendering/index.md>) and [Installation](<https://maplibre.org/martin/installation/index.md>).
 
+### Rendering uses mln-rs instead of MapLibre Native's C++ core
+
+Martin 2.0 renders with [mln-rs](<https://github.com/louwers/mln-rs>), a Rust rewrite of MapLibre Native. mln-rs brings static rendering to more platforms, renders more tiles per second with several workers, and uses less memory. Because mln-rs is written in Rust, memory-safety bugs are less likely to crash Martin.
+
+The main reason for the switch is [GHSA-5xxm-54w8-h85j](<https://github.com/maplibre/martin/security/advisories/GHSA-5xxm-54w8-h85j>): Martin 1.x rendered through Vulkan by default, and concurrent render requests could crash the server. Martin 2.0 renders through OpenGL ES by default. To pick another graphics backend, see [Graphics backend](<https://maplibre.org/martin/sources-styles/rendering/index.md#graphics-backend>).
+
+### Static images follow the style's projection
+
+Martin 2.0 draws a static image of a style that sets `"projection": {"type": "globe"}` as a globe, as MapLibre GL JS does. Martin 1.x drew every static image in Web Mercator. Raster tiles and [OGC API - Maps](<https://maplibre.org/martin/ogc-api/index.md#maps>) images still draw in Web Mercator.
+
+To keep flat static images, remove `projection` from the style or set it to `{"type": "mercator"}`.
+
 ### x86\_64 binaries require an x86-64-v3 CPU
 
 The prebuilt x86\_64 binaries, Debian package and Docker images are built for the x86-64-v3 feature level (AVX2, BMI2, FMA; Intel Haswell / AMD Excavator, 2015 or newer). On older CPUs they fail with an illegal instruction error. aarch64 builds are unaffected.
 
 To run Martin on an older CPU, use the `martin-x86_64-unknown-linux-musl-legacycpu.tar.gz` release asset or the `:latest-legacycpu` Docker image, or [build it from source](<https://maplibre.org/martin/development/index.md>) without `-C target-cpu=x86-64-v3`.
+
+### Docker images have no shell and run as a non-root user
+
+The Docker images contain Martin and the [Wolfi](<https://wolfi.dev>) packages Martin loads, on an empty `scratch` base. They have no shell and no package manager, and run as a non-root user. Image scanners such as Trivy report fewer vulnerabilities because the images contain fewer packages.
+
+|  | 1.x | 2.0 |
+| --- | --- | --- |
+| Base | Ubuntu 24.04 | Wolfi packages on `scratch` |
+| User | `root` | `nonroot`, uid and gid `65532` |
+| `HEALTHCHECK` | `wget --spider http://127.0.0.1:3000/health` | `martin health` |
+| Shell, `apt-get` | yes | no |
+| Tags | `:<version>`, `:latest` | also `:2` and `:2.0`, which every stable release moves |
+
+The `-full` and `-legacycpu` variants get the same tags with their suffix, such as `:2-full`. Update your setup if it relies on any of the following 1.x behaviors:
+
+- **Shell health checks.** A health check that runs a shell command, such as `wget --spider ...` or any `docker run --health-cmd`, fails with `exec: "/bin/sh": ... no such file or directory`. Remove it and rely on the image's `HEALTHCHECK`. If Martin listens on a port other than `3000`, set `MARTIN_HEALTH_URL=http://127.0.0.1:<port>/health`. See [Health Check](<https://maplibre.org/martin/run-with-docker/index.md#health-check>) for what `martin health` checks. A health check of your own must run `martin health` in exec form:
+
+  ```yaml
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/martin", "health", "--url", "http://127.0.0.1:8080/health"]
+  ```
+- **Writing to bind mounts.** Martin runs as uid `65532`, so it fails with a permission error when it writes into a bind-mounted directory that this uid cannot write to. This affects the output of `martin cp` and `--save-config`. Run the container as your own user with `--user "$(id -u):$(id -g)"`, or as root with `--user 0` as in 1.x. Files that Martin serves must be readable by the user the container runs as.
+- **Derived images.** A Dockerfile that starts `FROM ghcr.io/maplibre/martin` cannot `RUN` commands, because the image has no shell. Copy the binaries into your own base image instead:
+
+  ```dockerfile
+  FROM your-base-image
+  COPY --from=ghcr.io/maplibre/martin:2 /usr/local/bin/martin /usr/local/bin/
+  ```
+
+  The default binaries need glibc 2.39 or newer. The `-full` binary also needs Mesa's `libEGL.so.1`. The `-legacycpu` binaries are static and need no shared libraries.
+- **Interactive shells.** `docker exec <container> sh` fails because the image has no shell. Binaries in the image still run, such as `docker exec <container> /usr/local/bin/martin health`. To inspect a running container with a shell, use `docker debug <container>`, which needs Docker Desktop.
 
 ### Cargo features were merged
 
@@ -218,8 +267,9 @@ If you build Martin or `martin-core` yourself with `--features` or `--no-default
 | `fonts`, `sprites`, `styles` | `resources` |
 | `hillshade`, `contour`, `geojson` | `processing` |
 | `mlt` | none, always enabled |
+| `unstable-cog` | `cog` |
 
-Both are enabled by default, so default builds, release binaries and Docker images are unchanged. `metrics`, `webui`, `tui`, `lambda` and the source features `postgres`, `pmtiles`, `mbtiles` and `passthrough` keep their names.
+All are enabled by default, so default builds, release binaries and Docker images keep their features and now also serve [COG sources](<https://maplibre.org/martin/sources-cog-files/index.md>). `metrics`, `webui`, `tui`, `lambda` and the source features `postgres`, `pmtiles`, `mbtiles` and `passthrough` keep their names.
 
 ```bash
 # 1.x
@@ -236,4 +286,4 @@ cargo install martin --locked --no-default-features --features postgres,resource
 - `CatalogSourceEntry` gained `tile_grid`, `PostgresSource::new` requires the source's `TileGrid`, and `CogError::TooManyImages` was removed.
 - `mbtiles::Mbtiles::insert_tiles` now requires tile data to implement `Sync`. The copier writes the normalized layout described above.
 
-See the [martin-core](<https://github.com/maplibre/martin/blob/main/martin-core/CHANGELOG.md>) and [mbtiles](<https://github.com/maplibre/martin/blob/main/mbtiles/CHANGELOG.md>) changelogs for crate releases.
+See the [martin-core](<https://github.com/maplibre/martin/blob/main/crates/martin-core/CHANGELOG.md>) and [mbtiles](<https://github.com/maplibre/martin/blob/main/crates/mbtiles/CHANGELOG.md>) changelogs for crate releases.

@@ -42,7 +42,7 @@ The TileJSON:
 }
 ```
 
-By default the `description` and `name` is database identifies about this table, and the bounds is queried from database. You can fine tune these by adjusting `auto_publish` section in [configuration file](<https://maplibre.org/martin/config-file/#full-configuration>).
+By default the `description` and `name` is database identifies about this table, and the bounds is queried from database. You can fine tune these by adjusting `auto_publish` section in [configuration file](<https://maplibre.org/martin/config-file/index.md#full-configuration>).
 
 ## Filtering rows
 
@@ -145,4 +145,4 @@ END $do$;
 
 ## Layers
 
-A table source can split its table into several layers with [`layers`](<https://maplibre.org/martin/sources-pg-layers/index.md>), each with its own features, zooms, attributes and draw order. Only [`martin cp --mode bulk`](<https://maplibre.org/martin/martin-generate/index.md>) uses them so far.
+A table source can split its table into several layers with [`layers`](<https://maplibre.org/martin/sources-pg-layers/index.md>), each with its own features, zooms, attributes and draw order. Only the [bulk mode](<https://maplibre.org/martin/martin-generate/index.md>) of `martin cp` uses them so far.

@@ -4,7 +4,13 @@
 >
 > **OpenAPI Documentation**
 >
-> If you want to explore the API endpoints programmatically or generate client code, you can use our [OpenAPI Documentation](<https://raw.githubusercontent.com/maplibre/martin/main/schemas/openapi.json>).
+> If you want to explore the API endpoints programmatically or generate client code, you can use Martin's [OpenAPI Documentation](<https://github.com/maplibre/martin/raw/main/martin/openapi.json>).
+
+> [!TIP]
+>
+> **OGC compliant API endpoints**
+>
+> Martin also serves its tiles through [OGC API - Tiles](<https://maplibre.org/martin/ogc-api/index.md>) under `/ogc`, for clients that need an OGC compliant API. We only recommend them if OGC compliance is a requirement, because they are more complicated to use than the endpoints below.
 
 Martin data is available via these HTTP `GET` endpoints:
 
@@ -21,8 +27,9 @@ Martin data is available via these HTTP `GET` endpoints:
 | `/font/{font}/{start}-{end}` | [Font source](<https://maplibre.org/martin/sources-fonts/index.md>) |
 | `/font/{font1},…,{fontN}/{start}-{end}` | [Composite Font source](<https://maplibre.org/martin/sources-fonts/index.md>) |
 | `/style/{style}` | [Style source](<https://maplibre.org/martin/sources-styles/index.md>) |
-| `/style/{style}/{z}/{x}/{y}.{ext}` | [Rendered raster tiles](<https://maplibre.org/martin/sources-styles/rendering/index.md>) (Linux) |
-| `/style/{style}/static/{camera}/{size}.{ext}` | [Static images](<https://maplibre.org/martin/sources-styles/rendering/#static-images>) (Linux) |
+| `/style/{style}/{z}/{x}/{y}.{ext}` | [Rendered raster tiles](<https://maplibre.org/martin/sources-styles/rendering/index.md>) |
+| `/style/{style}/static/{camera}/{size}.{ext}` | [Static images](<https://maplibre.org/martin/sources-styles/rendering/index.md#static-images>) |
+| `/ogc`, `/ogc/...` | [OGC API - Tiles](<https://maplibre.org/martin/ogc-api/index.md>) |
 | `/health` | Martin server health check: returns 200 `OK` |
 | `/_/metrics` | Martin server Prometheus metrics |
 
@@ -38,7 +45,7 @@ In case there is more than one source that has the same name, e.g. a PG function
 
 Some source IDs are reserved for internal use. If you try to use them, they will be automatically renamed to a unique ID the same way as duplicate source IDs are handled, e.g. a `catalog` source will become `catalog.1`.
 
-Here are the reserved source IDs: `_`, `catalog`, `config`, `font`, `health`, `help`, `index`, `manifest`, `metrics`, `refresh`, `reload`, `sprite`, `status`.
+Here are the reserved source IDs: `_`, `catalog`, `config`, `font`, `health`, `help`, `index`, `manifest`, `metrics`, `ogc`, `refresh`, `reload`, `sprite`, `status`.
 
 ### Source TileJSON
 

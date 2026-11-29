@@ -22,9 +22,7 @@ martin --config config.yaml
 
 > [!NOTE]
 >
-> The generated reference and its JSON Schema cover the features included during schema generation. Unstable sources such as duckdb or cog are not included.
->
-> Unstable sources such as duckdb or cog are not included.
+> The generated reference and its JSON Schema cover the features included during schema generation. Unstable sources such as duckdb are not included.
 
 config.yaml
 
@@ -99,6 +97,47 @@ cache:
 # Endpoints with an explicit policy, such as the health check, keep their own header.
 # When unset, `PMTiles` and `MBTiles` sources are `max-age=0, stale-while-revalidate=86400` while other sources don't set an header, relying on browser-specific heuristics.
 cache_control: null
+cog:
+  # The CSS color painted under transparent `jpeg` pixels, white when unset.
+  background: null
+  # Zoom-level bounds for caching the tiles of every COG source without its own `cache`.
+  # Overrides the top-level `cache` bounds.
+  cache:
+    # Default maximum zoom level (inclusive) for tile caching.
+    # Tiles further zoomed in than this will bypass the cache entirely.
+    # Can be overridden per-source.
+    # default: null (no upper bound, all zoom levels cached)
+    maxzoom: 14
+    # Default minimum zoom level (inclusive) for tile caching.
+    # Tiles further zoomed out than this will bypass the cache entirely.
+    # Can be overridden with `cache.minzoom` on an individual source.
+    # default: null (no lower bound, all zoom levels cached)
+    minzoom: 0
+  # A list of directories whose subdirectories are each published under the subdirectory's name
+  collections: []
+  # The format every tile is re-encoded as, `png`, `webp` or `jpeg`, instead of the source's usual output.
+  format: null
+  # Sources that each serve many COG files as one, by source ID.
+  mosaics: {}
+  # A list of file paths
+  paths: []
+  # How lossy `webp` and `jpeg` tiles are, from 1 (smallest) to 100 (best) or `lossless` for `webp`, 80 when unset.
+  quality: null
+  # Whether `paths` are scanned recursively
+  recursive: false
+  # How often configured remote objects (`s3://`, `https://`, …) are re-checked for
+  # replacement and remote prefixes are re-listed for additions, replacements, and removals.
+  # Local directories are watched via filesystem events and ignore this setting.
+  #
+  # Supports human-readable formats: "10m", "1h", "30s".
+  # Defaults to "10m". Set to "0s" to disable remote polling and prefix discovery.
+  reload_interval: 10m
+  # A map of source IDs to file paths or config objects
+  sources: {}
+  # Sources that each serve the COGs a STAC API finds for each tile, by source ID.
+  stac: {}
+  # Sources that each serve the COGs a tile index lists, by source ID.
+  tile_index: {}
 # Encoder settings for MVT->MLT conversion (global level).
 # Overridden by source-type or per-source `convert_to_mlt` keys.
 #
@@ -113,8 +152,19 @@ convert_to_mlt:
   allow_fsst: null
   # Allow string grouping into shared dictionaries.
   allow_shared_dict: null
-  # Generate tessellation data for polygons and multi-polygons.
-  tessellate: null
+  # How tiles reach the client, which the `web` and `native` profiles and `tessellate: auto` weigh bytes by.
+  #
+  # When unset, `offline`, except that `martin cp --mode bulk` uses `4g` for compressed tiles.
+  network: offline
+  # The tile consumer whose encoder defaults the other fields override.
+  #
+  # When unset, `web`.
+  profile: web
+  # Store the triangles of polygons: `true`, `false`, or `auto` for when they spare `MapLibre Native` more
+  # drawing time than the `network` spends on their bytes.
+  #
+  # When unset, the `profile` decides.
+  tessellate: false
   # Try sorting features by their feature ID in ascending order.
   try_id_sort: null
   # Try sorting features by Hilbert curve index of their first vertex.
@@ -231,8 +281,19 @@ mbtiles:
     allow_fsst: null
     # Allow string grouping into shared dictionaries.
     allow_shared_dict: null
-    # Generate tessellation data for polygons and multi-polygons.
-    tessellate: null
+    # How tiles reach the client, which the `web` and `native` profiles and `tessellate: auto` weigh bytes by.
+    #
+    # When unset, `offline`, except that `martin cp --mode bulk` uses `4g` for compressed tiles.
+    network: offline
+    # The tile consumer whose encoder defaults the other fields override.
+    #
+    # When unset, `web`.
+    profile: web
+    # Store the triangles of polygons: `true`, `false`, or `auto` for when they spare `MapLibre Native` more
+    # drawing time than the `network` spends on their bytes.
+    #
+    # When unset, the `profile` decides.
+    tessellate: false
     # Try sorting features by their feature ID in ascending order.
     try_id_sort: null
     # Try sorting features by Hilbert curve index of their first vertex.
@@ -290,8 +351,19 @@ passthrough:
     allow_fsst: null
     # Allow string grouping into shared dictionaries.
     allow_shared_dict: null
-    # Generate tessellation data for polygons and multi-polygons.
-    tessellate: null
+    # How tiles reach the client, which the `web` and `native` profiles and `tessellate: auto` weigh bytes by.
+    #
+    # When unset, `offline`, except that `martin cp --mode bulk` uses `4g` for compressed tiles.
+    network: offline
+    # The tile consumer whose encoder defaults the other fields override.
+    #
+    # When unset, `web`.
+    profile: web
+    # Store the triangles of polygons: `true`, `false`, or `auto` for when they spare `MapLibre Native` more
+    # drawing time than the `network` spends on their bytes.
+    #
+    # When unset, the `profile` decides.
+    tessellate: false
     # Try sorting features by their feature ID in ascending order.
     try_id_sort: null
     # Try sorting features by Hilbert curve index of their first vertex.
@@ -345,8 +417,19 @@ pmtiles:
     allow_fsst: null
     # Allow string grouping into shared dictionaries.
     allow_shared_dict: null
-    # Generate tessellation data for polygons and multi-polygons.
-    tessellate: null
+    # How tiles reach the client, which the `web` and `native` profiles and `tessellate: auto` weigh bytes by.
+    #
+    # When unset, `offline`, except that `martin cp --mode bulk` uses `4g` for compressed tiles.
+    network: offline
+    # The tile consumer whose encoder defaults the other fields override.
+    #
+    # When unset, `web`.
+    profile: web
+    # Store the triangles of polygons: `true`, `false`, or `auto` for when they spare `MapLibre Native` more
+    # drawing time than the `network` spends on their bytes.
+    #
+    # When unset, the `profile` decides.
+    tessellate: false
     # Try sorting features by their feature ID in ascending order.
     try_id_sort: null
     # Try sorting features by Hilbert curve index of their first vertex.
@@ -478,8 +561,19 @@ postgres:
     allow_fsst: null
     # Allow string grouping into shared dictionaries.
     allow_shared_dict: null
-    # Generate tessellation data for polygons and multi-polygons.
-    tessellate: null
+    # How tiles reach the client, which the `web` and `native` profiles and `tessellate: auto` weigh bytes by.
+    #
+    # When unset, `offline`, except that `martin cp --mode bulk` uses `4g` for compressed tiles.
+    network: offline
+    # The tile consumer whose encoder defaults the other fields override.
+    #
+    # When unset, `web`.
+    profile: web
+    # Store the triangles of polygons: `true`, `false`, or `auto` for when they spare `MapLibre Native` more
+    # drawing time than the `network` spends on their bytes.
+    #
+    # When unset, the `profile` decides.
+    tessellate: false
     # Try sorting features by their feature ID in ascending order.
     try_id_sort: null
     # Try sorting features by Hilbert curve index of their first vertex.
@@ -510,6 +604,14 @@ postgres:
   #
   # either a positive integer, or null=unlimited (default)
   max_feature_count: null
+  # Specify how features should be sorted:
+  # - `null` (default, no sorting)
+  # - `id-asc`
+  # - `id-desc`
+  #
+  # Enabling this has performance implications due to the additional sorting.
+  # This may still be desirable if you want an guaranteed ordering or use this to make `max_feature_count` drop a specific set of features.
+  order_by: id-asc
   # Maximum Postgres connections pool size [default: 20]
   pool_size: 20
   # How often the `PostgresReloader` re-runs catalog discovery to publish new tables and
@@ -585,6 +687,41 @@ styles:
   collections: []
   # A list of file paths
   paths: []
+  # Allows static, server side, style rendering
+  rendering:
+    # Size in MB of `MapLibre`'s cache of the tiles, glyphs and sprites renderers fetch over the network (0 to disable).
+    # Disable it when every source of the styles is served by Martin itself.
+    ambient_cache_size_mb: 50
+    enabled: false
+    # Whole-number `@{n}x` pixel ratios served, each 1 to 4. Others are answered with `400 Bad Request`.
+    # [default: [1, 2]]
+    pixel_ratios:
+      - 1
+      - 2
+      - 3
+    # Encode rendered PNGs as indexed (palette) images, which is the default.
+    # `false` keeps full-color RGBA.
+    png_palette:
+      # Largest palette, 2 to 256 colors. Each image gets the smallest palette that matches it
+      # closely, up to this many colors. Defaults to 128.
+      max_colors: 128
+    # Quality of rendered WebP and JPEG images, per format.
+    quality:
+      # Quality of JPEG images: 1 to 100. [default: 80]
+      jpeg: 80
+      # Quality of WebP images: 1 to 100, or `lossless` to keep every pixel. [default: 80]
+      webp: 80
+    # Renderers each tile worker keeps loaded, one per style and pixel ratio.
+    # Beyond this, the least recently used is dropped. [default: 8]
+    renderers_per_worker: 16
+    # Renderers each static worker keeps loaded, one per style and pixel ratio.
+    # Beyond this, the least recently used one is replaced. [default: 2]
+    static_renderers_per_worker: 4
+    # Width and height of rendered XYZ tiles, in pixels before the pixel ratio: 256 or 512.
+    # [default: 512]
+    tile_size: 256
+    # Number of render worker threads. Unset picks a platform default.
+    workers: null
   # A map of source IDs to file paths or config objects
   sources: {}
 # Tile grids sources can be served in, besides the built-in ones such as `WebMercatorQuad` and `NZTM2000Quad`

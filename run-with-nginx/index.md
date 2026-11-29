@@ -16,7 +16,7 @@ services:
       - martin
 
   martin:
-    image: ghcr.io/maplibre/martin:2.0.0-beta.3
+    image: ghcr.io/maplibre/martin:2.0.0-beta.9
     restart: unless-stopped
     command:
       - postgres://postgres:password@db/db
@@ -38,7 +38,7 @@ You can [find an example NGINX configuration file here](<https://github.com/mapl
 
 ### Rewriting URLs
 
-If you are running Martin behind NGINX proxy, you may want to rewrite the request URL to properly handle tile URLs in [TileJSON](<https://maplibre.org/martin/using/#source-tilejson>).
+If you are running Martin behind NGINX proxy, you may want to rewrite the request URL to properly handle tile URLs in [TileJSON](<https://maplibre.org/martin/using/index.md#source-tilejson>).
 
 ```nginx
 location ~ /tiles/(?<fwd_path>.*) {

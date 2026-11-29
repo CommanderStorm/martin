@@ -1,23 +1,5 @@
 # Cloud Optimized GeoTIFF File Sources
 
-> [!WARNING]
->
-> This feature is currently unstable and thus not included in the default build. Its behavior may change in patch releases.
->
-> To experiment with it, [install Rust](<https://rust-lang.org/tools/install/>), and run this to download, compile, and install martin with the unstable feature:
->
-> ```bash
-> cargo install martin --features=unstable-cog
-> ```
->
-> It is unstable due to the limitations of our current implementation:
->
-> - only COGs in [`EPSG:3857`](<https://epsg.io/3857>) that are tiled on the `WebMercatorQuad` grid are supported
-> - only 8-bit images are supported, so elevation data (16-bit or floating point) cannot be served yet
-> - transparency masks are ignored
->
-> We welcome contributions to help stabilize this feature!
-
 Martin supports serving raster sources such as local and remote [COG (Cloud Optimized GeoTIFF)](<https://cogeo.org/>) files.
 
 ## How Martin serves a COG
@@ -32,7 +14,8 @@ Because every served tile is exactly one internal tile of the file, nothing is r
 
 - The projected CRS must be [`EPSG:3857`](<https://epsg.io/3857>), with square pixels and no rotation.
 - The full-resolution image and every overview must have the resolution of a `WebMercatorQuad` zoom level for their tile size, and their internal tiles must line up with that zoom's tiles. An image that does not, such as an overview starting part-way into a tile, is skipped with a warning rather than served shifted; the file is rejected only if none of its images can be served.
-- The image must be stored in square tiles (not strips), all of the same size, with the bands interleaved (`PlanarConfiguration=1`).
+- The image must be stored in square tiles of one size, or in uncompressed strips, with interleaved bands (`PlanarConfiguration=1`) and `Orientation=1`. Striped images are split into 256 px tiles.
+- Overviews are reduced-resolution images (`NewSubfileType=1`), or pages (`NewSubfileType=2`) half the size of the previous page. Other pages are skipped with a warning.
 
 GDAL produces such files with `-co TILING_SCHEME=GoogleMapsCompatible`, see [COG generation with GDAL](<#cog-generation-with-gdal>).
 
@@ -44,8 +27,14 @@ GDAL produces such files with `-co TILING_SCHEME=GoogleMapsCompatible`, see [COG
 | JPEG | 8-bit RGBA | PNG |
 | WebP | 8-bit RGB or RGBA | WebP, passed through |
 | None, LZW, Deflate, ZSTD | 8-bit gray, gray + alpha, RGB, or RGBA | PNG |
+| None, in strips | 8-bit gray, gray + alpha, RGB, or RGBA | PNG |
 
 Tiles the file does not store (sparse files) and tiles outside the image are served as empty responses.
+
+Not supported yet:
+
+- elevation data and other images that are not 8-bit (16-bit or floating point)
+- transparency masks, which are ignored
 
 ## Run Martin with CLI to serve cog files
 
@@ -122,14 +111,159 @@ cog:
       # How many opened files (and known-missing ones) are kept at once. Defaults to 1000.
       max_cached_files: 1000
       # How long an opened file is kept before it is opened again. Defaults to "10m".
-      cached_files_ttl: 10m
+      file_expiry: 10m
+      # How long an opened file is kept without being used. Defaults to none: kept until `file_expiry`.
+      file_idle_timeout: 5m
       # Like a source, a mosaic also takes `cache`, `cache_control`, `convert_to_hillshade`, and `convert_to_contour`.
 ```
 
 - Every file must meet the [file requirements](<#file-requirements>), cover its tile at `zoom`, and use the same tile size and format as the others. A file that does not is reported as an error for the tiles it would serve.
+- Files without GeoTIFF tags must be square, and are placed on the tile in their file name.
 - At startup, Martin lists the location until it finds one file whose name matches the template, and opens it to learn the tile size and format. For a remote mosaic this needs permission to list the bucket prefix.
-- Other files are opened on first use: a `HEAD` request and one read of the header, kept for `cached_files_ttl`. Tiles whose file does not exist, below `zoom`, or beyond the files' own zoom range are served as empty responses.
+- Other files are opened on first use with a `HEAD` request and one header read (one per IFD if IFDs come after the pixel data), and kept for `file_expiry`. Tiles whose file does not exist, below `zoom`, or beyond the files' own zoom range are served as empty responses.
 - Mosaics are not watched or polled: replaced and added files are picked up once their cache entry expires.
+
+## Imagery from a STAC API
+
+Imagery catalogs such as [Earth Search](<https://earth-search.aws.element84.com/v1>) publish each scene as a STAC item, in its own UTM zone and on its own pixel grid, overlapping its neighbors and earlier scenes of the same place. `cog.stac` serves such a collection as one source: for each tile, Martin searches the STAC API for the items over it and paints them onto the tile, reprojected to Web Mercator.
+
+```yaml
+cog:
+  # Settings for reading the assets, shared with every other COG source.
+  # The NAIP bucket is requester-pays, so requests must say who pays.
+  aws_request_payer: true
+  aws_region: us-west-2
+  stac:
+    naip:
+      # The root of the STAC API. Items are searched at its `/search` endpoint.
+      url: https://earth-search.aws.element84.com/v1
+      # The collection to search.
+      collection: naip
+      # The key of the asset read from each item.
+      asset: image
+      # The bands to serve, by number (counted from 1) or by `eo:bands` name: one for gray, three for RGB.
+      # When unset, [red, green, blue], or the first three bands if the asset does not name its bands.
+      bands: [red, green, blue]
+      # A STAC `datetime` the items must fall in. When unset, any time.
+      datetime: 2018-01-01T00:00:00Z/..
+      # A STAC query extension filter, sent as is. When unset, none.
+      query:
+        naip:state:
+          eq: ca
+      # Which items cover a pixel first: `newest` or `oldest`. When unset, `newest`.
+      order: newest
+      # The lowest zoom served. Lower zooms are empty.
+      minzoom: 12
+      # The highest zoom served. When unset, the zoom at which the first item found is fully detailed.
+      maxzoom: 19
+      # Each search covers one tile at this zoom, and serves every tile below it. When unset, `minzoom`.
+      search_zoom: 12
+      # How long a search result is kept before searching again. When unset, "1d".
+      search_expiry: 1d
+      # How many search results are kept at once. When unset, 10000.
+      max_cached_searches: 10000
+      # How many items one search reads, counting those without the asset; the rest are not painted and a warning is logged. When unset, 1000.
+      max_items_per_search: 1000
+      # The sample value of pixels without data, overriding each file's own nodata value. When unset, the file's.
+      nodata: 0
+      # How many opened files are kept at once, and for how long. Same as for a mosaic.
+      max_cached_files: 1000
+      file_expiry: 10m
+      file_idle_timeout: 5m
+      # Rendered tiles are only kept in the tile cache when `cache` is set, as it does not expire with `search_expiry`;
+      # pair it with the top-level `cache.expiry`. Like a source, a STAC source also takes `cache_control`.
+      cache:
+        minzoom: 12
+```
+
+- At startup, Martin reads the collection for its extent and band names, and opens the first item that matches the filters to check that it can be served. A source that cannot is reported like any other invalid source.
+- One search covers one tile at `search_zoom`, and is kept for `search_expiry`: every tile below it is served from that one search. Each search follows the API's `next` links until it has read `max_items_per_search` items, sorted by `datetime` (and `id`, so pages do not skip items of the same `datetime`).
+- A tile is painted from the items over it in `order`. A pixel takes the first item that has data for it, so later items only fill what earlier ones leave empty (outside their extent, or `nodata` in all served bands); painting stops once every pixel is set. With `order: newest`, every pixel shows its most recent scene.
+- Tiles are 256 px PNGs, transparent where no item has data, unless [`format`](<#tile-format>) says otherwise. Tiles no item covers are served as empty responses.
+- Files are reprojected with nearest-neighbor resampling, from the coarsest overview that is still at least as detailed as the tile. A tile more than 4 times coarser than that overview is refused, so files need overviews down to `minzoom`. A pixel whose alpha band is 0 counts as empty, like `nodata`. They must be tiled COGs with 8-bit samples stored pixel-interleaved, in Web Mercator or a UTM zone (EPSG:326xx, 327xx, 269xx, or 258xx). `NAD83` and `ETRS89` coordinates are read as `WGS84` ones, without a datum shift.
+- Asset `href`s are read with the `cog` object-store settings, so `s3://`, `gs://`, `az://` and `https://` assets all work.
+
+## Imagery listed by a tile index
+
+A tile index is a GeoPackage with one row per COG: the file's footprint and its location. `cog.tile_index` serves the files it lists as one source, reprojected to Web Mercator. GDAL's `gdaltindex` writes one from any set of files, local or remote:
+
+```bash
+# Header reads only: one small range request per file.
+export AWS_REQUEST_PAYER=requester
+aws s3 ls --recursive --request-payer requester s3://naip-visualization/ca/2020/60cm/rgb/ \
+  | awk '/\.tif$/ {print "/vsis3/naip-visualization/" $4}' > files.txt
+gdaltindex -f GPKG -t_srs EPSG:4326 -src_srs_name src_srs naip_ca_2020.gpkg --optfile files.txt
+```
+
+```yaml
+cog:
+  # Settings for reading the files, shared with every other COG source.
+  aws_request_payer: true
+  aws_region: us-west-2
+  tile_index:
+    naip:
+      # The GeoPackage tile index.
+      path: /data/naip_ca_2020.gpkg
+      # The feature table to read. When unset, the only feature table in the file.
+      layer: naip_ca_2020
+      # The column holding each file's location. When unset, `location`, as `gdaltindex` writes it.
+      location_field: location
+      # The bands to serve, by number (counted from 1): one for gray, three for RGB. When unset, [1, 2, 3].
+      bands: [1, 2, 3]
+      # The lowest zoom served. Lower zooms are empty.
+      minzoom: 16
+      # The highest zoom served. When unset, the zoom at which the first file is fully detailed.
+      maxzoom: 19
+      # The sample value of pixels without data, overriding each file's own nodata value. When unset, the file's.
+      nodata: 0
+      # How many opened files are kept at once, and for how long. Same as for a mosaic.
+      max_cached_files: 1000
+      file_expiry: 10m
+      file_idle_timeout: 5m
+```
+
+- At startup, Martin reads the whole index into memory and opens its first file to check that it can be served. A source that cannot is reported like any other invalid source.
+- The footprints must be in `EPSG:4326`, as `gdaltindex -t_srs EPSG:4326` writes them; each file may be in its own projection.
+- Locations may be URLs (`s3://`, `gs://`, `az://`, `https://`), GDAL `/vsis3/`, `/vsigs/`, `/vsiaz/` or `/vsicurl/` paths, or local paths, relative to the index file unless absolute. They are read with the `cog` object-store settings.
+- A tile is painted from the files whose footprints touch it, in the index's row order: a pixel takes the first file that has data for it, so later files only fill what earlier ones leave empty. To have the newest imagery win, list it first.
+- Tiles are 256 px PNGs, transparent where no file has data, unless [`format`](<#tile-format>) says otherwise. They are resampled, reprojected and checked like those of a [STAC source](<#imagery-from-a-stac-api>).
+
+The guide [Serving NAIP imagery from S3 with a tile index](<https://maplibre.org/martin/recipe-cog-naip/index.md>) walks through this end to end, with a map page.
+
+## Tile format
+
+Every COG source can re-encode its tiles instead, with `format`, `quality` and `background`. Set them on a mosaic, STAC or tile index source, or at the top of `cog` for the files under `paths` and `sources`.
+
+```yaml
+cog:
+  # The COG files under `paths` and `sources`
+  format: webp
+  quality: lossless
+  tile_index:
+    naip:
+      path: /data/naip_ca_2020.gpkg
+      minzoom: 16
+      # `png`, `webp` or `jpeg`. When unset, JPEG and WebP tiles are passed through and others are PNG.
+      format: webp
+      # 1 (smallest) to 100 (best), or `lossless` for `webp`. When unset, 80.
+      quality: 80
+    naip_jpeg:
+      path: /data/naip_ca_2020.gpkg
+      minzoom: 16
+      format: jpeg
+      # The CSS color shown where tiles are transparent, as JPEG has no alpha. When unset, white.
+      background: black
+```
+
+| `format` | transparency | 256 px NAIP tile vs PNG |
+| --- | --- | --- |
+| `png` | kept | 1x |
+| `webp` | kept exactly, even lossy | \~8x smaller at 80 |
+| `jpeg` | painted over `background` | \~5x smaller at 80 |
+
+- A set `format` decodes every tile and encodes it again, also JPEG and WebP tiles that would be passed through, so each re-encode of lossy tiles loses detail again.
+- A lossy WebP takes about 4 ms per 256 px tile and a JPEG about 1 ms; both run on a blocking thread, not the request worker.
+- `format` cannot be combined with `convert_to_hillshade` or `convert_to_contour`, which encode their own tiles.
 
 ## COG Hot Reload
 
@@ -158,7 +292,7 @@ If a `HEAD` request or prefix listing fails, Martin keeps serving what it had, s
 
 ### Mosaics
 
-Mosaics are not watched or polled. Each file is kept open for `cached_files_ttl` and opened again on its next use, which picks up replaced and added files.
+Mosaics are not watched or polled. Each file is kept open for `file_expiry` and opened again on its next use, which picks up replaced and added files. A file unused for `file_idle_timeout` is closed early and also opened again on its next use.
 
 ## Remote COG
 
@@ -222,7 +356,7 @@ A directly configured object requires `s3:GetObject`. Discovering a prefix addit
 >
 > Martin picks up the credential-discovery variables these runtimes inject (`AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_ENDPOINT_URL_STS`) automatically, so task roles, IRSA and Pod Identity work without any of the settings below. Explicit configuration and `profile` override them. On EC2, the instance metadata service is used when nothing else is configured.
 
-#### AWS specific Authentication &amp; Credentials
+#### AWS specific Authentication & Credentials
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -234,7 +368,7 @@ A directly configured object requires `s3:GetObject`. Discovering a prefix addit
 | `role_session_name` | Session name for web identity assumption | `my-session` |
 | `endpoint_url_sts` | Custom STS endpoint for web identity token exchange | `https://sts.amazonaws.com` |
 
-#### AWS specific Connection &amp; Endpoint Configuration
+#### AWS specific Connection & Endpoint Configuration
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -246,7 +380,7 @@ A directly configured object requires `s3:GetObject`. Discovering a prefix addit
 | `container_credentials_full_uri` | EKS container credentials full URI | `http://169.254.170.2/v2/credentials/abc123` |
 | `container_authorization_token_file` | Authorization token file for EKS container creds | `/var/run/secrets/eks.amazonaws.com/serviceaccount/token` |
 
-#### AWS specific Request Behavior &amp; Fallbacks
+#### AWS specific Request Behavior & Fallbacks
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -258,7 +392,7 @@ A directly configured object requires `s3:GetObject`. Discovering a prefix addit
 | `s3_express` | Enable S3 Express One Zone | `true` |
 | `request_payer` | Enable S3 Requester Pays | `true` |
 
-#### AWS Specific Object Integrity &amp; Encryption
+#### AWS Specific Object Integrity & Encryption
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -315,7 +449,7 @@ Public or presigned individual objects can also use Azure HTTPS endpoints:
 
 #### Available Microsoft Azure settings
 
-#### Azure specific Authentication &amp; Credentials
+#### Azure specific Authentication & Credentials
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -333,7 +467,7 @@ Public or presigned individual objects can also use Azure HTTPS endpoints:
 | `federated_token_file` | File containing token for Azure AD workload identity federation | `/var/run/secrets/azure/federated-token` |
 | `use_azure_cli` | Use Azure CLI for acquiring access token | `true` |
 
-#### Azure specific Connection &amp; Endpoint Configuration
+#### Azure specific Connection & Endpoint Configuration
 
 | configuration | description | example |
 | --- | --- | --- |
@@ -342,7 +476,7 @@ Public or presigned individual objects can also use Azure HTTPS endpoints:
 | `use_fabric_endpoint` | Use Azure Fabric endpoint (account.dfs.fabric.microsoft.com) | `true` |
 | `container_name` | Container name in the storage account | `mycontainer` |
 
-#### Azure specific Request Behavior &amp; Security Options
+#### Azure specific Request Behavior & Security Options
 
 | configuration | description | example |
 | --- | --- | --- |
