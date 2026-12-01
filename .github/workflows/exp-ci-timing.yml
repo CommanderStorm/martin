@@ -1,0 +1,133 @@
+name: Experiment - CI timing
+
+# Throwaway: A/B arms for the slowest pull request jobs. Push twice; the
+# second run restores each arm's own cache, as a pull request restores main's.
+
+on:
+  push:
+    branches: [ 'exp/**' ]
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  omt:
+    name: OMT (${{ matrix.arm }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arm: release, lto: 'true', cgu: '1' }
+          - { arm: nolto-cgu16, lto: 'false', cgu: '16' }
+          - { arm: thin-cgu16, lto: 'thin', cgu: '16' }
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.cgu }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-rust
+        with: { tools: 'just,nextest' }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { key: 'exp-omt-${{ matrix.arm }}', save-if: 'true' }
+      - run: just fetch
+      - name: Build (deps from cache, workspace rebuilt, as on a pull request)
+        run: cargo nextest run --release --package martin --test osm_openmaptiles_test --no-run
+      - name: Rebuild after touching martin-core
+        run: |
+          echo '// touched' >> crates/martin-core/src/lib.rs
+          cargo nextest run --release --package martin --test osm_openmaptiles_test --no-run
+          git checkout crates/martin-core/src/lib.rs
+      - name: Run the test
+        run: cargo nextest run --release --package martin --test osm_openmaptiles_test
+
+  win-render:
+    name: Windows rendering (${{ matrix.arm }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [ d3d12, gl-llvmpipe ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-rust
+        with: { tools: 'just,nextest' }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { key: 'exp-win-render', save-if: "${{ matrix.arm == 'd3d12' }}" }
+      - name: Put the Windows SDK's DXC on the PATH
+        run: echo 'C:\Program Files (x86)\Windows Kits\10\Redist\D3D\x64' >> "$GITHUB_PATH"
+      # From maplibre/mln-rs .github/actions/setup-windows-opengl-software (x64 only).
+      - name: Install Mesa's llvmpipe WGL driver
+        if: matrix.arm == 'gl-llvmpipe'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $mesaVersion = "26.0.8"
+          $mesaArchive = Join-Path $env:RUNNER_TEMP "mesa3d-$mesaVersion-release-msvc.7z"
+          $mesaRoot = Join-Path $env:RUNNER_TEMP "mesa3d-wgl-$mesaVersion"
+          $mesaUrl = "https://github.com/pal1000/mesa-dist-win/releases/download/$mesaVersion/mesa3d-$mesaVersion-release-msvc.7z"
+          $expectedHash = "A438C26C2752726916E455F9AD121F8A7E3CFECF8626251ABF8E5B3E129D8497"
+          Invoke-WebRequest -Uri $mesaUrl -OutFile $mesaArchive -MaximumRetryCount 3 -RetryIntervalSec 5
+          $actualHash = (Get-FileHash $mesaArchive -Algorithm SHA256).Hash
+          if ($actualHash -ne $expectedHash) { throw "Mesa archive hash mismatch: expected $expectedHash, got $actualHash" }
+          7z x $mesaArchive "-o$mesaRoot" -y | Out-Null
+          $drv = Get-ChildItem $mesaRoot -Recurse -Filter libgallium_wgl.dll | Where-Object { $_.FullName -match "x64" } | Select-Object -First 1
+          if (-not $drv) { throw "Missing Mesa WGL driver" }
+          Copy-Item $drv.FullName (Join-Path $env:WINDIR "System32\mesadrv.dll") -Force
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\OpenGLDrivers\MSOGL"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DLL -PropertyType String -Value "mesadrv.dll" -Force | Out-Null
+          New-ItemProperty -Path $key -Name DriverVersion -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name Flags -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name Version -PropertyType DWord -Value 2 -Force | Out-Null
+          "GALLIUM_DRIVER=llvmpipe" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "MARTIN_MLN_BACKEND=gl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $drv.Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Append
+      - run: just fetch
+      - name: Build
+        run: |
+          cargo build --package martin --no-default-features --features rendering
+          cargo nextest run --package martin-e2e-tests --features test-rendering --test rendering --no-run
+      - name: One test alone, for the fixed cost of a render
+        run: cargo nextest run --package martin-e2e-tests --features test-rendering --test rendering -E 'test(/a_style_renders_as_a_png_tile/)' --no-capture || true
+      - name: Run rendering tests
+        run: cargo nextest run --package martin-e2e-tests --features test-rendering --test rendering --no-fail-fast
+      - name: Upload the renders that differed from their reference
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rendering-mismatches-${{ matrix.arm }}
+          path: tests/fixtures/**/*.actual.*
+          if-no-files-found: ignore
+
+  unit:
+    name: Unit tests (${{ matrix.arm }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [ coverage, no-coverage ]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Free disk space in the background
+        run: sudo nohup rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup > /dev/null 2>&1 &
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { key: 'exp-unit-${{ matrix.arm }}', save-if: 'true' }
+      - uses: ./.github/actions/setup-rust
+        with:
+          tools: 'just,nextest'
+          coverage: ${{ matrix.arm == 'coverage' }}
+      - name: Run the unit tests
+        run: just test-packages-ci
