@@ -136,7 +136,8 @@ impl WorkerDevice {
     /// Creates the device for a new worker of a pool of `runtime`.
     pub fn new(runtime: Arc<Runtime>) -> Result<Self, StyleError> {
         let options = DeviceOptions {
-            gl_single_context: true,
+            // WGL gives each session a context of its own; other backends ignore this.
+            gl_single_context: !cfg!(windows),
             ..DeviceOptions::default()
         };
         let device = match backend() {
